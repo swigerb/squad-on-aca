@@ -36,6 +36,7 @@ ACA session job         ok      rg-squad-stub/caj-squad-aca-session
 RBAC drift (CV-1)       unknown check exited 2 (intent unresolved or a live read failed)
 Job config drift (CV-2) unknown check exited 2 (intent unresolved, including a missing expected image, or a live read failed)
 Ralph job               ok      caj-squad-aca-ralph
+Hub token expiry        ok      Hub device token expires at 2999-01-01 00:00 UTC (<DAYS> day(s) left, warns inside 14)
 Logs path               ok      containerapp extension present; logs uses 'az containerapp job logs show'
 Aspire URL              ok      https://aspire.stub.invalid/login
 

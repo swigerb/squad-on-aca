@@ -1252,7 +1252,7 @@ case "${SQUAD_MODE:-smoke}" in
     cp "$telemetry_deps_dir/package.json" "$telemetry_deps_dir/package-lock.json" .
     npm ci --ignore-scripts --no-audit --no-fund --silent
     cat > telemetry-smoke.mjs <<'NODE'
-import { trace, metrics, logs, SeverityNumber } from '@opentelemetry/api';
+import { trace, metrics, logs, diag, DiagLogLevel, SeverityNumber } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
@@ -1269,6 +1269,22 @@ const headers = Object.fromEntries(
     return idx === -1 ? [pair, ''] : [pair.slice(0, idx), pair.slice(idx + 1)];
   }),
 );
+
+// Export failures surface through the OpenTelemetry diag logger (the SDK's
+// global error handler), not as a rejection: record them and fail the smoke.
+const exportErrors = [];
+const recordExportError = (...args) => {
+  const message = args.map(a => (a && a.message) || String(a)).join(' ');
+  exportErrors.push(message);
+  console.error('OpenTelemetry export error:', message);
+};
+diag.setLogger({
+  error: recordExportError,
+  warn: () => {},
+  info: () => {},
+  debug: () => {},
+  verbose: () => {},
+}, DiagLogLevel.ERROR);
 
 const traceExporter = new OTLPTraceExporter({ url: `${httpEndpoint}/v1/traces`, headers });
 const metricExporter = new OTLPMetricExporter({ url: `${httpEndpoint}/v1/metrics`, headers });
@@ -1312,9 +1328,21 @@ await tracer.startActiveSpan('squad-on-aca.telemetry-smoke', async span => {
   span.end();
 });
 
-await sdk.shutdown().catch(error => console.error('OpenTelemetry SDK shutdown failed:', error.message));
+try {
+  await sdk.shutdown();
+} catch (error) {
+  console.error('OpenTelemetry SDK shutdown failed:', error.message);
+  exportErrors.push(`shutdown: ${error.message}`);
+}
+if (exportErrors.length > 0) {
+  console.error(`OpenTelemetry smoke failed: ${exportErrors.length} export/shutdown error(s).`);
+  process.exitCode = 1;
+}
 NODE
-    node telemetry-smoke.mjs
+    if ! node telemetry-smoke.mjs; then
+      log "FATAL: OpenTelemetry smoke signal was not accepted by the OTLP endpoint (export or shutdown failed)."
+      exit 1
+    fi
     log "OpenTelemetry smoke signal emitted."
     squad_policy_checkpoint
     ;;
