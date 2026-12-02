@@ -72,6 +72,8 @@ The wrapper:
 4. Adds `--additional-mcp-config @<repo>/.mcp.json` only after the digest check passes.
 5. `exec`s `copilot` so no wrapper process remains.
 
+Steps 3 and 4 are one function, `squad_policy_mcp_config_gate`, shared with the direct `prompt`, `new-project` and `smoke` launches. `worker/entrypoint.sh` runs it once after hardening and adds the same `--additional-mcp-config @<repo>/.mcp.json` to the argv those three launches share, or refuses the session with exit `78` on a digest, tripwire or seal mismatch. With no `.mcp.json` nothing is loaded and nothing is refused. The workspace is not added to `trustedFolders`.
+
 ### PARITY default
 
 `SQUAD_WATCH_STRICT_POLICY` defaults to false. In that **PARITY** mode the wrapper uses `watchAgentParityArgv`, the same effective deny subset the previous `squad --copilot-flags` route could deliver. Single-word deny rules such as `shell(sudo)`, `shell(az)`, `shell(curl)`, and `shell(wget)` are enforced.

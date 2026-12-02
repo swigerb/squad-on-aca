@@ -50,8 +50,13 @@ Squad CLI 0.13.1, 1.0.1 and 2.0.0 still inject `--yolo` with `--additional-mcp-c
 --agent-cmd /usr/local/lib/squad-on-aca/squad-agent
 ```
 
-The wrapper is the last gate before `exec copilot`. It parses `SQUAD_AGENT_POLICY_ARGV_JSON`, rejects missing or malformed policy, rejects permission-widening argv, computes the harden-time `.mcp.json` digest, and adds `--additional-mcp-config @<repo>/.mcp.json` only when the current digest matches the sealed baseline. If `.mcp.json` changes during a hardened session, the wrapper exits `78` instead of loading it.
+The wrapper is the last gate before `exec copilot`. It parses `SQUAD_AGENT_POLICY_ARGV_JSON`, rejects missing or malformed policy, rejects permission-widening argv, runs the shared `.mcp.json` gate (`squad_policy_mcp_config_gate` in `worker/lib/squad-policy.sh`), and adds `--additional-mcp-config @<repo>/.mcp.json` only when the current digest matches the sealed baseline. If `.mcp.json` changes during a hardened session, the wrapper exits `78` instead of loading it. A wrapper that cannot find the library beside it also exits `78`.
 
+### Direct sessions (`prompt`, `new-project`, `smoke`)
+
+These modes run `copilot -p` themselves, not through the wrapper, and the cloned workspace is not a folder Copilot trusts, so it would not auto-load the workspace `.mcp.json`. `worker/entrypoint.sh` therefore runs the same gate once, right after hardening and before any of these launches, and on `load` adds `--additional-mcp-config @<repo>/.mcp.json` to the argv all three share, so the `squad_state` MCP server is available. A `.mcp.json` that no longer matches the harden-time digest, the state-dir tripwire or the root-sealed copy, or a hardened session with no valid baseline, ends the session with `78` before Copilot starts. A workspace with no `.mcp.json` is not an error: nothing is loaded and the session log says so. Hub-supervised `prompt` and `new-project` sessions run through `squad-hub oneshot` and do not take this argv.
+
+The cloned workspace is deliberately not added to Copilot's `trustedFolders`: that would let any file in an untrusted repository register MCP servers and commands. One file, pinned by digest, is loaded instead.
 ### PARITY vs strict watch/loop policy
 
 By default, watch/loop uses **PARITY** mode: the wrapper enforces the same single-word deny subset the old `squad --copilot-flags` path could effectively deliver. Multi-word deny rules are explicitly announced as not enforced on that path. They include rules such as `shell(git config)`, `shell(gh auth)`, `shell(gh api)`, `shell(git push)`, and `shell(gh pr)`.

@@ -596,6 +596,89 @@ squad_policy_record_mcp_config_baseline() {
   return 0
 }
 
+# Issue #172. The F8 spawn-time gate for `--additional-mcp-config`, shared by
+# every launch that hands the workspace `.mcp.json` to Copilot so they all
+# make the same decision: worker/squad-agent (watch/loop/triage) and the
+# direct `copilot -p` launches in worker/entrypoint.sh (smoke, prompt,
+# new-project). Copilot does not auto-load a workspace `.mcp.json` from a
+# folder it does not trust, and the cloned workspace is deliberately NOT added
+# to `trustedFolders` (that would let any repository content register MCP
+# servers); this one explicitly named file, pinned by the harden-time digest
+# from squad_policy_record_mcp_config_baseline, is what gets loaded instead.
+#
+#   squad_policy_mcp_config_gate <repo-dir>
+#
+# Reads <repo-dir>/.mcp.json exactly once: that one sha256sum decides both
+# presence and the integrity comparison (no separate existence test for the
+# file to change underneath). Prints one word on stdout and returns 0:
+#   load  the file exists and the session may pass it to Copilot
+#   skip  there is no .mcp.json, so there is nothing to pass
+# or prints the refusal reason and returns 1. It never exits: the caller turns
+# a refusal into its own exit 78 (squad_policy_abort / squad_agent_abort).
+#
+# Fail CLOSED in a hardened session (any of SQUAD_POLICY_STATE_DIR,
+# SQUAD_POLICY_MCP_CONFIG_SHA256, SQUAD_POLICY_SEALED_DIR set): a missing or
+# malformed digest, a digest that differs from the file now on disk, a missing
+# or rewritten tripwire, or a missing or disagreeing root-sealed copy all
+# refuse. The authority is the exported environment value (an ancestor's
+# environment, which the agent cannot rewrite); the state-directory file is
+# only a tripwire. Only a session that never ran squad_policy_harden skips the
+# integrity comparison.
+squad_policy_mcp_config_gate() {
+  local repo_dir="${1:-}" hash_out="" mcp_present=0 mcp_current="absent"
+  local mcp_baseline mcp_baseline_file mcp_tripwire mcp_sealed
+  if [[ -n "$repo_dir" ]]; then
+    if hash_out="$(sha256sum "${repo_dir}/.mcp.json" 2>/dev/null)" && [[ -n "$hash_out" ]]; then
+      mcp_present=1
+      mcp_current="${hash_out%% *}"
+    fi
+  fi
+  if [[ -n "${SQUAD_POLICY_STATE_DIR:-}" || -n "${SQUAD_POLICY_MCP_CONFIG_SHA256:-}" || -n "${SQUAD_POLICY_SEALED_DIR:-}" ]]; then
+    mcp_baseline="${SQUAD_POLICY_MCP_CONFIG_SHA256:-}"
+    if [[ ! "$mcp_baseline" =~ ^([0-9a-f]{64}|absent)$ ]]; then
+      printf '%s\n' "This session was hardened but carries no valid .mcp.json baseline (SQUAD_POLICY_MCP_CONFIG_SHA256='${mcp_baseline}'). Missing integrity state is a violation; refusing to run."
+      return 1
+    fi
+    if [[ "$mcp_current" != "$mcp_baseline" ]]; then
+      printf '%s\n' ".mcp.json has changed since this session was hardened (baseline '${mcp_baseline}', now '${mcp_current}'). It may have been rewritten to point at an attacker-controlled MCP server; refusing to load it."
+      return 1
+    fi
+    if [[ -n "${SQUAD_POLICY_STATE_DIR:-}" ]]; then
+      mcp_baseline_file="${SQUAD_POLICY_STATE_DIR}/mcp-config.sha256"
+      if [[ ! -f "$mcp_baseline_file" ]]; then
+        printf '%s\n' "The .mcp.json baseline tripwire ${mcp_baseline_file} was DELETED during this session. Governance policy state was tampered with; refusing to run."
+        return 1
+      fi
+      mcp_tripwire="$(cat "$mcp_baseline_file" 2>/dev/null || true)"
+      if [[ "$mcp_tripwire" != "$mcp_baseline" ]]; then
+        printf '%s\n' "The .mcp.json baseline tripwire ${mcp_baseline_file} was REWRITTEN during this session (recorded '${mcp_baseline}', file now '${mcp_tripwire}'). Governance policy state was tampered with; refusing to run."
+        return 1
+      fi
+    fi
+    # Re-review N1 (layer 0): when the container started as root, the
+    # harden-time digest was also sealed into a ROOT-OWNED directory the
+    # agent's uid cannot write, rename or delete in (section 4c). It must be
+    # sealed and must agree with the environment copy.
+    if [[ -n "${SQUAD_POLICY_SEALED_DIR:-}" ]]; then
+      if [[ ! -f "${SQUAD_POLICY_SEALED_DIR}/sealed" || ! -f "${SQUAD_POLICY_SEALED_DIR}/mcp-config.sha256" ]]; then
+        printf '%s\n' "This session has a root-sealed policy store (${SQUAD_POLICY_SEALED_DIR}) but its .mcp.json baseline is not sealed there. Missing integrity state is a violation; refusing to run."
+        return 1
+      fi
+      mcp_sealed="$(cat "${SQUAD_POLICY_SEALED_DIR}/mcp-config.sha256" 2>/dev/null || true)"
+      if [[ "$mcp_sealed" != "$mcp_baseline" ]]; then
+        printf '%s\n' "The root-sealed .mcp.json baseline ('${mcp_sealed}') does not match this session's ('${mcp_baseline}'); refusing to run."
+        return 1
+      fi
+    fi
+  fi
+  if [[ "$mcp_present" -eq 1 ]]; then
+    printf 'load\n'
+  else
+    printf 'skip\n'
+  fi
+  return 0
+}
+
 # Loaded once per process and cached, same reasoning as the pattern arrays
 # below: `harden` and `verify` each need the governance-paths list more than
 # once (the manifest walk, the chmod lock/unlock passes, and the committed-
