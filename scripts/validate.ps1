@@ -6399,6 +6399,14 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     } else {
         Add-Fail "worker/Dockerfile pipes a download into a shell (issue #148 forbids curl | sh): $($shellPipes -join ' / ')"
     }
+    # Issue #159: the pinned base lags Debian security fixes, so the build must
+    # apply them -- right after the first `apt-get update`, before anything is
+    # installed on top.
+    if ($dockerfileText -match '(?m)^RUN apt-get update \\\r?\n\s+&& apt-get upgrade -y --no-install-recommends \\\r?\n\s+&& apt-get install ') {
+        Add-Pass "worker/Dockerfile applies Debian security updates (apt-get upgrade) before installing packages on the pinned base"
+    } else {
+        Add-Fail "worker/Dockerfile must run 'apt-get upgrade -y --no-install-recommends' immediately after its first 'apt-get update' (issue #159: the pinned node base lags Debian security fixes)"
+    }
     if ($dockerfileText -match 'chown -R root:root "/opt/squad-\$\{SQUAD_VERSION\}"' -and $dockerfileText -match 'chmod -R a-w "/opt/squad-\$\{SQUAD_VERSION\}"') {
         Add-Pass "worker/Dockerfile installs the Squad bundle root-owned with every write bit stripped"
     } else {
