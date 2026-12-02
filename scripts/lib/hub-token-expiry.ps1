@@ -5,10 +5,14 @@
 # recorded when rotating it. Squad-aca doctor renders the record as a row.
 #
 # Expiry source, first match wins: SQUAD_HUB_TOKEN_EXPIRES_AT (env), then
-# hubTokenExpiresAt in the squad-aca config, then the default below. Window:
-# SQUAD_HUB_TOKEN_WARN_DAYS (env), default 14.
+# hubTokenExpiresAt in the squad-aca config. Window: SQUAD_HUB_TOKEN_WARN_DAYS
+# (env), default 14.
+#
+# There is deliberately no built-in expiry date: a date baked in here belongs
+# to one deployment's token, so it would turn doctor red for every deployment
+# without a Hub and for every deployment that has since rotated. Nothing
+# recorded is "unknown" with the command that records it.
 
-$script:HubTokenDefaultExpiresAt = "2027-01-01T20:59:00Z"
 $script:HubTokenDefaultWarnDays = 14
 
 function Get-HubTokenExpiryStatus {
@@ -17,7 +21,9 @@ function Get-HubTokenExpiryStatus {
         [string]$WarnDays,
         [datetime]$Now = [datetime]::UtcNow
     )
-    if (-not $ExpiresAt) { $ExpiresAt = $script:HubTokenDefaultExpiresAt }
+    if (-not $ExpiresAt) {
+        return [pscustomobject]@{ Status = "unknown"; DaysLeft = $null; Detail = "No Hub device token expiry recorded; if this deployment uses Squad Hub, run 'squad-aca configure --hub-token-expires-at <ISO-8601>' after each rotation" }
+    }
     $window = $script:HubTokenDefaultWarnDays
     if ($WarnDays) {
         $parsedDays = 0

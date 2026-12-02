@@ -8915,8 +8915,8 @@ foreach ($hubCase in $hubCases) {
     if ($hubResult.Status -eq $hubCase.Want) { Add-Pass "Hub token expiry: $($hubCase.Name)" }
     else { Add-Fail "Hub token expiry: $($hubCase.Name) (got $($hubResult.Status), wanted $($hubCase.Want))" }
 }
-$hubDefault = Get-HubTokenExpiryStatus -Now ([datetime]::new(2026, 12, 2, 0, 0, 0, [System.DateTimeKind]::Utc))
-if ($hubDefault.Status -eq "ok") { Add-Pass "Hub token expiry: default expiry is green today" } else { Add-Fail "Hub token expiry: default expiry is $($hubDefault.Status) on 2026-12-02" }
+$hubUnset = Get-HubTokenExpiryStatus -Now ([datetime]::new(2027, 6, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+if ($hubUnset.Status -eq "unknown" -and $hubUnset.Detail -match '--hub-token-expires-at') { Add-Pass "Hub token expiry: no recorded expiry is unknown with the configure command, never a built-in date that turns red for every deployment" } else { Add-Fail "Hub token expiry: no recorded expiry was $($hubUnset.Status) ($($hubUnset.Detail))" }
 $hubWide = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "30" -Now $hubNow
 if ($hubWide.Status -eq "failed") { Add-Pass "Hub token expiry: a wider configured window turns the same expiry red" } else { Add-Fail "Hub token expiry: WarnDays=30 did not widen the window" }
 $hubBadDays = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "abc" -Now $hubNow
