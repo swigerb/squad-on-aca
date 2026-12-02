@@ -865,8 +865,14 @@ function resolvePolicy(input) {
   // `--no-remote` startup flags; 1.0.116 refuses to start with either ("--remote
   // was removed. Use /remote on in a session"). Incoming remote CONTROL is now
   // an in-session (/remote on) or /environments setting with no startup flag,
-  // so a headless container cannot opt in to it. What a launch can still say
-  // is whether the session syncs its read-only history to the GitHub account:
+  // so a headless container cannot opt in to it. Issue #171 re-checked 1.0.116
+  // for a headless route and found none for a `copilot -p` run: no startup
+  // flag, env var or documented settings key, and the startup path exports
+  // history as not steerable. The only headless incoming route is the hidden,
+  // never-returning `--host-environment` host mode, which cannot share this
+  // argv. The variable keeps its name for backward compatibility. What a
+  // launch can still say is whether the session syncs its read-only history to
+  // the GitHub account:
   // `--sync-session=on|off`, which per `copilot --help` "does not enable
   // incoming control" -- narrower than the old `--remote` default, never
   // wider. The `=value` form keeps it one token, so it survives
