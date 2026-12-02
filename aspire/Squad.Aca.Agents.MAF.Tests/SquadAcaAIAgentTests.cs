@@ -562,6 +562,23 @@ public class SquadAcaAIAgentTests
         Assert.Equal(1, squad.StalledReadsSettled);
     }
 
+    [Fact]
+    public async Task Timeout_LongerThanTaskDelayAllows_WhileAStatusReadIsStalled_StillEndsAtTheDeadline()
+    {
+        FakeSquadAgent inner = StalledReads();
+        (SquadAcaAIAgent agent, FakeSquadAgent squad, FakePollingClock clock) = Build(
+            o => o.RunTimeout = TimeSpan.FromDays(60), inner);
+
+        SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
+            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+
+        Assert.Equal(TimeSpan.FromDays(60), error.Elapsed);
+        Assert.All(clock.Delays, d => Assert.True(d <= FakePollingClock.TaskDelayMaximum, $"wait {d} exceeds Task.Delay's limit"));
+        Assert.Contains(FakePollingClock.TaskDelayMaximum, clock.Delays);
+        Assert.Single(squad.StopCalls);
+        Assert.Equal(1, squad.StalledReadsSettled);
+    }
+
     // -----------------------------------------------------------------------
     // 5. The polling schedule.
     // -----------------------------------------------------------------------

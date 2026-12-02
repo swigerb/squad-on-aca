@@ -59,6 +59,8 @@ public sealed class SquadAcaAIAgent : AIAgent
     // The run timeout is what bounds an execution stuck reporting it.
     private static readonly string[] TerminalStates = ["Succeeded", "Failed", "TimedOut", "Cancelled"];
 
+    private static readonly TimeSpan MaxSingleDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private readonly ISquadAgent _inner;
     private readonly SquadAcaAgentOptions _options;
     private readonly ISquadPollingClock _clock;
@@ -321,11 +323,8 @@ public sealed class SquadAcaAIAgent : AIAgent
             return await read.ConfigureAwait(false);
         }
 
-        TimeSpan budget = deadline - _clock.UtcNow;
         using var budgetSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task budgetTask = budget > TimeSpan.Zero
-            ? _clock.DelayAsync(budget, budgetSource.Token)
-            : Task.CompletedTask;
+        Task budgetTask = WaitUntilAsync(deadline, budgetSource.Token);
 
         Task first = await Task.WhenAny(read, budgetTask).ConfigureAwait(false);
         if (ReferenceEquals(first, read) || budgetTask.Status != TaskStatus.RanToCompletion)
@@ -340,6 +339,27 @@ public sealed class SquadAcaAIAgent : AIAgent
         await ObserveAsync(read).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         throw await BuildTimeoutAsync(result, lastStatus, _clock.UtcNow - started).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="deadline"/>, in slices no longer than
+    /// <see cref="MaxSingleDelay"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Task.Delay(TimeSpan, CancellationToken)"/> rejects anything
+    /// above <see cref="uint.MaxValue"/> - 1 milliseconds (about 49.7 days), and
+    /// <c>RunTimeout</c> is only required to be positive, so a longer deadline is
+    /// spent in capped slices instead of throwing on the first pending read.
+    /// </remarks>
+    private async Task WaitUntilAsync(DateTimeOffset deadline, CancellationToken cancellationToken)
+    {
+        TimeSpan remaining = deadline - _clock.UtcNow;
+        while (remaining > TimeSpan.Zero)
+        {
+            await _clock.DelayAsync(remaining < MaxSingleDelay ? remaining : MaxSingleDelay, cancellationToken)
+                .ConfigureAwait(false);
+            remaining = deadline - _clock.UtcNow;
+        }
     }
 
     private static async Task ObserveAsync(Task task)

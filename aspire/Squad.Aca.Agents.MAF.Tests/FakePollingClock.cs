@@ -13,6 +13,8 @@ namespace Squad.Aca.Agents.MAF.Tests;
 /// </remarks>
 internal sealed class FakePollingClock : ISquadPollingClock
 {
+    public static readonly TimeSpan TaskDelayMaximum = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     public FakePollingClock(DateTimeOffset? start = null) =>
         UtcNow = start ?? new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
@@ -37,6 +39,11 @@ internal sealed class FakePollingClock : ISquadPollingClock
                 $"The polling loop asked to wait {duration}, which a bounded run should never do. " +
                 $"This is wait #{Delays.Count + 1}.");
         }
+
+        // The real clock is Task.Delay, which rejects anything above
+        // uint.MaxValue - 1 milliseconds; a fake that accepted it would hide a
+        // wait the production clock throws on.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(duration, TaskDelayMaximum);
 
         Delays.Add(duration);
         UtcNow += duration;

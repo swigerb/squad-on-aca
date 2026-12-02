@@ -613,9 +613,20 @@ if (-not (Test-Path $aspireDir)) {
         # global.json pins the SDK, so a machine with only an older SDK cannot run
         # the gate at all. That is an environment block: counted and visible as a
         # SKIP, a FAILURE under -RunDotnet (CI), and never a silent pass.
+        # A missing SDK writes to stderr; under Windows PowerShell 5.1 with
+        # ErrorActionPreference=Stop that redirected stderr would abort the run.
         $sdkProbe = $null
+        $sdkProbeExit = -1
+        $previousEap = $ErrorActionPreference
         Push-Location $aspireDir
-        try { $sdkProbe = & $dotnet.Source --version 2>&1; $sdkProbeExit = $LASTEXITCODE } finally { Pop-Location }
+        try {
+            $ErrorActionPreference = "Continue"
+            $sdkProbe = & $dotnet.Source --version 2>&1
+            $sdkProbeExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousEap
+            Pop-Location
+        }
         if ($sdkProbeExit -ne 0) {
             $why = "the pinned .NET SDK $dotnetSdkPin (aspire/global.json) is not installed"
             if ($RunDotnet) { Add-Fail "dotnet build/test cannot run: $why" }
@@ -6454,12 +6465,15 @@ $telemetryLockPath = Join-Path $telemetryDir 'package-lock.json'
 if ((Test-Path -LiteralPath $telemetryPkgPath) -and (Test-Path -LiteralPath $telemetryLockPath)) {
     $telemetryPkg = Get-Content -LiteralPath $telemetryPkgPath -Raw | ConvertFrom-Json
     $telemetryLockRaw = Get-Content -LiteralPath $telemetryLockPath -Raw
-    $telemetryLock = $telemetryLockRaw | ConvertFrom-Json -AsHashtable
+    # The root package's key is "", which ConvertFrom-Json rejects without
+    # -AsHashtable (PowerShell 6+ only; this script still runs under 5.1), so
+    # it is renamed before parsing and excluded below.
+    $telemetryLock = ($telemetryLockRaw -replace '("packages"\s*:\s*\{\s*)""(\s*:)', '$1"<root>"$2') | ConvertFrom-Json
     $depProps = @($telemetryPkg.dependencies.PSObject.Properties)
     $rangeDeps = @($depProps | Where-Object { $_.Value -notmatch '^\d+\.\d+\.\d+$' })
-    $lockEntries = @($telemetryLock.packages.GetEnumerator() | Where-Object { $_.Key -ne '' })
-    $withResolved = @($lockEntries | Where-Object { $_.Value.ContainsKey('resolved') } | ForEach-Object { $_.Key })
-    $weakIntegrity = @($lockEntries | Where-Object { $_.Value.integrity -notmatch '^sha512-[A-Za-z0-9+/]{86}==$' } | ForEach-Object { $_.Key })
+    $lockEntries = @($telemetryLock.packages.PSObject.Properties | Where-Object { $_.Name -ne '<root>' })
+    $withResolved = @($lockEntries | Where-Object { $_.Value.PSObject.Properties.Name -contains 'resolved' } | ForEach-Object { $_.Name })
+    $weakIntegrity = @($lockEntries | Where-Object { $_.Value.integrity -notmatch '^sha512-[A-Za-z0-9+/]{86}==$' } | ForEach-Object { $_.Name })
     $registryHosts = @([regex]::Matches($telemetryLockRaw, 'https?://[^"\s]*(registry|packagefeed|/-/|\.tgz)[^"\s]*') | ForEach-Object { $_.Value })
     if ($depProps.Count -ge 5 -and $rangeDeps.Count -eq 0 -and $lockEntries.Count -ge 50 -and $withResolved.Count -eq 0 -and $weakIntegrity.Count -eq 0 -and $registryHosts.Count -eq 0) {
         Add-Pass "worker/telemetry pins $($depProps.Count) exact OpenTelemetry packages; its lock is registry-neutral (no 'resolved' URL in any of $($lockEntries.Count) entries) and every entry carries a sha512 integrity hash, so each environment installs the same bytes from its own configured registry"

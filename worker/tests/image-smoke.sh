@@ -57,7 +57,7 @@ check "gh, az and git run" \
   as_root "set -e; gh --version; az version --output none; git --version"
 
 check "runtime users exist and the entrypoint runs as root before its own drop" \
-  as_root "set -euo pipefail; id squad; id squad-identity; ! id -nG squad-identity | tr ' ' '\n' | grep -qx squad; [ \"\$(id -u)\" = 0 ]; [ -x /usr/local/bin/squad-on-aca ]"
+  as_root "set -euo pipefail; id squad; id squad-identity; if id -nG squad-identity | tr ' ' '\n' | grep -qx squad; then echo 'squad-identity is in group squad' >&2; exit 1; fi; [ \"\$(id -u)\" = 0 ]; [ -x /usr/local/bin/squad-on-aca ]"
 
 check "every shipped script, catalog and telemetry lock is unwritable by the squad user" \
   as_squad "set -e; n=0; for f in /usr/local/bin/squad-on-aca /usr/local/lib/squad-on-aca /usr/local/lib/squad-on-aca/* /usr/local/lib/squad-on-aca/telemetry/*; do n=\$((n+1)); if [ -w \"\$f\" ]; then echo \"writable: \$f\"; exit 1; fi; done; [ -f /usr/local/lib/squad-on-aca/sandbox-classes.json ]; echo \"checked \$n paths\""
