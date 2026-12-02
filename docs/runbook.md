@@ -6,7 +6,7 @@ This runbook explains how to deploy and operate Squad on Azure Container Apps.
 
 - **Azure**: `az` CLI signed in with rights to create resource groups, ACR, Container Apps, user-assigned identities, role assignments, Log Analytics, and optional Key Vault. Select the subscription with `az account set`.
 - **GitHub**: `gh` CLI authenticated and `gh auth setup-git` configured. Tokens must support GitHub API work and Copilot CLI headless auth.
-- **Local tooling**: PowerShell 5.1+ or PowerShell 7, Git, Node.js/npm. `bash` is needed for worker syntax validation.
+- **Local tooling**: PowerShell 5.1+ or PowerShell 7 for `squad-aca` and the deploy scripts, Git, Node.js/npm. `scripts/validate.ps1` needs PowerShell 7.2+ (`pwsh`). `bash` is needed for worker syntax validation.
 - **Telemetry sink**: standalone Aspire Dashboard app `ca-squad-aca-aspire`, with browser-token UI auth, OTLP API-key auth, and internal-only OTLP ports.
 - **Optional .NET/Aspire path**: .NET SDK 11.0 (pinned in `aspire/global.json`) and a .NET 11 runtime. See [../aspire/README.md](../aspire/README.md) and [architecture.md](architecture.md).
 
