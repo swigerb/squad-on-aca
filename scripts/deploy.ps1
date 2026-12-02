@@ -676,7 +676,7 @@ properties:
   template:
     containers:
     - name: aspire
-      image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
+      image: mcr.microsoft.com/aspire/dashboard:17.0.0
       env:
       - name: DASHBOARD__FRONTEND__AUTHMODE
         value: BrowserToken
