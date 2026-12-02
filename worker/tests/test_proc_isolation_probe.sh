@@ -11,6 +11,10 @@ echo "== process isolation probe (PC-1 / issue #86) =="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROBE="$SCRIPT_DIR/../lib/proc-isolation-probe.sh"
+# Only the Windows Git Bash predicate: this suite keeps its own pass/fail
+# counters, so it must not source lib/assert.sh.
+# shellcheck source=lib/platform.sh
+source "$SCRIPT_DIR/lib/platform.sh"
 
 pass=0
 fail=0
@@ -101,6 +105,9 @@ printf 'SQUAD_PROC_ISO_SENTINEL=would-be-a-value\0' > "$unreadable_file"
 chmod 000 "$unreadable_file"
 if [[ "$(id -u)" -eq 0 ]]; then
   echo "  skip T3 direct-permission case: running as root, chmod 000 does not block root's own read"
+elif is_windows_git_bash; then
+  # `chmod 000` does not make a file unreadable to its owner on NTFS.
+  print_windows_skip "no POSIX file modes" "T3: an existing-but-unreadable path classifies as 'no'"
 else
   unreadable_result="$(bash -c "source '$PROBE'; squad_proc_iso_classify_environ_readable '$unreadable_file' SQUAD_PROC_ISO_SENTINEL")"
   check "T3: an existing-but-unreadable path classifies as 'no' (simulated unreadable case, got '$unreadable_result')" \

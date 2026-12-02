@@ -32,6 +32,16 @@ need node
 need openssl
 need git
 
+# Whole-suite skip, not per-case: the only scenario here is a node server that
+# spawns a bash-script backend and a PID-based kill check, which native Windows
+# node cannot exec, and MSYS also rewrites the openssl `-subj /CN=localhost`
+# argument so no certificate is produced. There is no case left to run.
+# shellcheck source=lib/platform.sh
+source "$HERE/lib/platform.sh"
+if is_windows_git_bash; then
+  skip_suite "POSIX-only suite" "spawns a bash backend and checks PIDs; fixture git server hang control (issue #96)"
+fi
+
 echo "== fixture git server: a stuck backend must not hang the client (issue #96) =="
 
 WORK="$(mktemp -d -t squad-fixture-timeout.XXXXXXXXXXXX)"

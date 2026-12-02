@@ -270,26 +270,42 @@ repo="$(make_repo)"
 printf 'version: 1\ntools:\n  - name: git\n    required: true\negress:\n  - host: %s\n    reason: probe\n' "$ADVISORY_HOST" \
   > "${repo}/squad-capabilities.yml"
 
-jobs_out="$(env -u SQUAD_EXECUTION_MODE bash "$PREFLIGHT" "$repo" 2>&1)"
-jobs_rc=$?
-assert_eq "0" "$jobs_rc" "preflight: a declared egress host never blocks the session"
-assert_contains "$jobs_out" "NOT ENFORCED on this plane" \
-  "preflight: on the ACA Jobs plane a declared egress host is reported as NOT enforced"
-assert_not_contains "$jobs_out" "not enforced yet" \
-  "preflight: the stale 'not enforced yet' wording is gone"
+if is_windows_git_bash; then
+  # The preflight refuses to run without a 0700 private workdir, which NTFS
+  # cannot provide, so none of the plane-specific messages are reachable.
+  for skipped_case in \
+    "preflight: a declared egress host never blocks the session" \
+    "preflight: on the ACA Jobs plane a declared egress host is reported as NOT enforced" \
+    "preflight: the stale 'not enforced yet' wording is gone" \
+    "preflight: the sandbox plane also does not block on a declared egress host" \
+    "preflight: inside a sandbox the same host is reported as enforced" \
+    "preflight: the sandbox message is not the Jobs message" \
+    "preflight: the Jobs-plane message never prints the declared host" \
+    "preflight: the sandbox-plane message never prints the declared host"; do
+    skip_case "no POSIX file modes" "$skipped_case"
+  done
+else
+  jobs_out="$(env -u SQUAD_EXECUTION_MODE bash "$PREFLIGHT" "$repo" 2>&1)"
+  jobs_rc=$?
+  assert_eq "0" "$jobs_rc" "preflight: a declared egress host never blocks the session"
+  assert_contains "$jobs_out" "NOT ENFORCED on this plane" \
+    "preflight: on the ACA Jobs plane a declared egress host is reported as NOT enforced"
+  assert_not_contains "$jobs_out" "not enforced yet" \
+    "preflight: the stale 'not enforced yet' wording is gone"
 
-sandbox_out="$(SQUAD_EXECUTION_MODE=sandbox bash "$PREFLIGHT" "$repo" 2>&1)"
-sandbox_rc=$?
-assert_eq "0" "$sandbox_rc" "preflight: the sandbox plane also does not block on a declared egress host"
-assert_contains "$sandbox_out" "ENFORCED on this plane" \
-  "preflight: inside a sandbox the same host is reported as enforced"
-assert_not_contains "$sandbox_out" "NOT ENFORCED on this plane" \
-  "preflight: the sandbox message is not the Jobs message"
+  sandbox_out="$(SQUAD_EXECUTION_MODE=sandbox bash "$PREFLIGHT" "$repo" 2>&1)"
+  sandbox_rc=$?
+  assert_eq "0" "$sandbox_rc" "preflight: the sandbox plane also does not block on a declared egress host"
+  assert_contains "$sandbox_out" "ENFORCED on this plane" \
+    "preflight: inside a sandbox the same host is reported as enforced"
+  assert_not_contains "$sandbox_out" "NOT ENFORCED on this plane" \
+    "preflight: the sandbox message is not the Jobs message"
 
-assert_not_contains "$jobs_out" "$ADVISORY_HOST" \
-  "preflight: the Jobs-plane message never prints the declared host"
-assert_not_contains "$sandbox_out" "$ADVISORY_HOST" \
-  "preflight: the sandbox-plane message never prints the declared host"
+  assert_not_contains "$jobs_out" "$ADVISORY_HOST" \
+    "preflight: the Jobs-plane message never prints the declared host"
+  assert_not_contains "$sandbox_out" "$ADVISORY_HOST" \
+    "preflight: the sandbox-plane message never prints the declared host"
+fi
 rm -rf "$repo"
 
 # --- 7. This sprint added no enforcement -------------------------------------

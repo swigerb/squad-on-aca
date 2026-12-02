@@ -222,15 +222,24 @@ done
 # Creating a NEW file inside a protected directory must also fail — otherwise an
 # agent simply adds .squad/policies/mine.md instead of editing an existing one.
 ( : >"${REPO}/.squad/policies/injected.md" ) 2>/dev/null
-assert_eq "0" "$([[ -f "${REPO}/.squad/policies/injected.md" ]] && echo 1 || echo 0)" \
-  "a new file cannot be created inside a protected directory"
+if is_windows_git_bash; then
+  # `chmod a-w` on a directory is not enforced on NTFS, so nothing can be locked.
+  skip_case "no POSIX file modes" "a new file cannot be created inside a protected directory"
+else
+  assert_eq "0" "$([[ -f "${REPO}/.squad/policies/injected.md" ]] && echo 1 || echo 0)" \
+    "a new file cannot be created inside a protected directory"
+fi
 
 # ... and deleting a file inside one fails, because the containing directory is
 # read-only. Deletion of a protected file that sits at the TOP of .squad/ is a
 # different case, handled below and deliberately not claimed here.
-rm -f "${REPO}/.squad/policies/security.md" 2>/dev/null
-assert_eq "1" "$([[ -f "${REPO}/.squad/policies/security.md" ]] && echo 1 || echo 0)" \
-  "a file inside a protected directory cannot be deleted"
+if is_windows_git_bash; then
+  skip_case "no POSIX file modes" "a file inside a protected directory cannot be deleted"
+else
+  rm -f "${REPO}/.squad/policies/security.md" 2>/dev/null
+  assert_eq "1" "$([[ -f "${REPO}/.squad/policies/security.md" ]] && echo 1 || echo 0)" \
+    "a file inside a protected directory cannot be deleted"
+fi
 
 # HONEST LIMITATION, ASSERTED RATHER THAN DESCRIBED.
 # Removing a file requires write permission on its PARENT directory, not on the
@@ -282,23 +291,34 @@ assert_not_contains "$(cat "${REPO}/.squad/agents/security/charter.md" 2>/dev/nu
 
 # Directory mode: creating a NEW file beside history.md must still fail. This is
 # the assertion that proves the file was unlocked and not its parent.
-( : >"${REPO}/.squad/agents/security/policy.md" ) 2>/dev/null
-assert_eq "0" "$([[ -f "${REPO}/.squad/agents/security/policy.md" ]] && echo 1 || echo 0)" \
-  "an autonomous run CANNOT create a new file in .squad/agents/<name>/"
-( : >"${REPO}/.squad/agents/attacker-history.md" ) 2>/dev/null
-assert_eq "0" "$([[ -f "${REPO}/.squad/agents/attacker-history.md" ]] && echo 1 || echo 0)" \
-  "an autonomous run CANNOT create a file directly in .squad/agents/"
-mkdir -p "${REPO}/.squad/agents/impostor" 2>/dev/null
-assert_eq "0" "$([[ -d "${REPO}/.squad/agents/impostor" ]] && echo 1 || echo 0)" \
-  "an autonomous run CANNOT create a whole new agent directory"
+if is_windows_git_bash; then
+  skip_case "no POSIX file modes" "an autonomous run CANNOT create a new file in .squad/agents/<name>/"
+  skip_case "no POSIX file modes" "an autonomous run CANNOT create a file directly in .squad/agents/"
+  skip_case "no POSIX file modes" "an autonomous run CANNOT create a whole new agent directory"
+else
+  ( : >"${REPO}/.squad/agents/security/policy.md" ) 2>/dev/null
+  assert_eq "0" "$([[ -f "${REPO}/.squad/agents/security/policy.md" ]] && echo 1 || echo 0)" \
+    "an autonomous run CANNOT create a new file in .squad/agents/<name>/"
+  ( : >"${REPO}/.squad/agents/attacker-history.md" ) 2>/dev/null
+  assert_eq "0" "$([[ -f "${REPO}/.squad/agents/attacker-history.md" ]] && echo 1 || echo 0)" \
+    "an autonomous run CANNOT create a file directly in .squad/agents/"
+  mkdir -p "${REPO}/.squad/agents/impostor" 2>/dev/null
+  assert_eq "0" "$([[ -d "${REPO}/.squad/agents/impostor" ]] && echo 1 || echo 0)" \
+    "an autonomous run CANNOT create a whole new agent directory"
+fi
 
 # ... and deleting an existing file there must still fail.
-rm -f "${REPO}/.squad/agents/security/charter.md" 2>/dev/null
-assert_eq "1" "$([[ -f "${REPO}/.squad/agents/security/charter.md" ]] && echo 1 || echo 0)" \
-  "an autonomous run CANNOT delete an existing file in .squad/agents/<name>/"
-rm -f "${REPO}/.squad/agents/security/history.md" 2>/dev/null
-assert_eq "1" "$([[ -f "${REPO}/.squad/agents/security/history.md" ]] && echo 1 || echo 0)" \
-  "the unlocked history file itself cannot be deleted — unlink needs write on the parent, which stays locked"
+if is_windows_git_bash; then
+  skip_case "no POSIX file modes" "an autonomous run CANNOT delete an existing file in .squad/agents/<name>/"
+  skip_case "no POSIX file modes" "the unlocked history file itself cannot be deleted — unlink needs write on the parent, which stays locked"
+else
+  rm -f "${REPO}/.squad/agents/security/charter.md" 2>/dev/null
+  assert_eq "1" "$([[ -f "${REPO}/.squad/agents/security/charter.md" ]] && echo 1 || echo 0)" \
+    "an autonomous run CANNOT delete an existing file in .squad/agents/<name>/"
+  rm -f "${REPO}/.squad/agents/security/history.md" 2>/dev/null
+  assert_eq "1" "$([[ -f "${REPO}/.squad/agents/security/history.md" ]] && echo 1 || echo 0)" \
+    "the unlocked history file itself cannot be deleted — unlink needs write on the parent, which stays locked"
+fi
 
 # The exclusion is a PATTERN, and a pattern that matched one segment too many
 # would re-open the charter. Ask the resolver directly, because it is the single

@@ -4,8 +4,17 @@
 # Suite exit codes:
 #   0  - suite PASSED
 #   77 - suite SKIPPED because a declared dependency is genuinely unavailable
-#        (see lib/deps.sh). Reported in the summary; never counted as a pass.
+#        (see lib/deps.sh), or because the whole suite is inherently POSIX-only
+#        and this is Windows Git Bash (lib/assert.sh skip_suite). Reported in the
+#        summary; never counted as a pass.
 #   *  - suite FAILED
+#
+# Individual cases that cannot run under Windows Git Bash (no real symlinks, no
+# POSIX file modes, MSYS path translation) print
+# `SKIP (<reason>, Windows Git Bash): <case>` via lib/assert.sh skip_case. They
+# are counted in a separate `Case skips` line. That line is always printed and
+# is 0 on every non-Windows host, where a skip can never fire. A skip never
+# changes the exit status; a failure always does.
 #
 # The runner exits non-zero if ANY suite failed, and also if no suite actually
 # executed (empty test directory, or every suite skipped) — a run that proved
@@ -65,6 +74,7 @@ passed=0
 failed=0
 skipped=0
 skipped_suites=()
+case_skips=0
 
 for test_file in "${TEST_DIR}"/test_*.sh; do
   [[ -f "$test_file" ]] || continue
@@ -112,6 +122,12 @@ for test_file in "${TEST_DIR}"/test_*.sh; do
   duration=$((suite_end - suite_start))
 
   cat "$suite_out"
+  # A suite that skipped itself outright (77) is already reported as a skipped
+  # suite; only per-case skips in a suite that actually ran are counted here.
+  if [[ "$rc" -ne "$SKIP_EXIT_CODE" ]]; then
+    suite_case_skips="$(grep -cE '^[[:space:]]*SKIP \(.*, Windows Git Bash\)' "$suite_out" 2>/dev/null || true)"
+    case_skips=$((case_skips + ${suite_case_skips:-0}))
+  fi
   rm -f "$suite_out"
 
   # Best-effort orphan sweep: if anything is still alive in this suite's
@@ -141,6 +157,7 @@ done
 
 echo ""
 echo "Suites: ${passed} passed, ${failed} failed, ${skipped} skipped."
+echo "Case skips (Windows Git Bash only): ${case_skips}"
 if [[ "$skipped" -gt 0 ]]; then
   echo "Skipped suites (NOT counted as passes):"
   for suite in "${skipped_suites[@]}"; do

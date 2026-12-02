@@ -254,10 +254,36 @@ process.stdout.write(String(located && located.status));
         unsafe)  expected_rc=78 ;;
         *)       expected_rc=0 ;;
       esac
-      assert_eq "$expected" "$resolver_actual" \
-        "corpus/${id}: resolver says '${shown}' is ${expected} -- $(consequence_for "$expected")"
-      assert_eq "${expected}|${expected_rc}" "$preflight_actual" \
-        "corpus/${id}: preflight says '${shown}' is ${expected} (exit ${expected_rc}) -- $(consequence_for "$expected")"
+      # Git Bash cannot build the symlink setups (`ln -s` copies the target)
+      # and the preflight cannot reach a "present" verdict there (it needs a
+      # private 0700 workdir). Linux and CI leave both reasons empty.
+      resolver_skip=""
+      preflight_skip=""
+      if is_windows_git_bash; then
+        case "$setup" in
+          symlink-inside|symlink-outside)
+            resolver_skip="no real symlinks"
+            preflight_skip="no real symlinks"
+            ;;
+          *)
+            if [[ "$expected" == "present" ]]; then
+              preflight_skip="no POSIX file modes"
+            fi
+            ;;
+        esac
+      fi
+      if [[ -n "$resolver_skip" ]]; then
+        skip_case "$resolver_skip" "corpus/${id}: resolver says '${shown}' is ${expected}"
+      else
+        assert_eq "$expected" "$resolver_actual" \
+          "corpus/${id}: resolver says '${shown}' is ${expected} -- $(consequence_for "$expected")"
+      fi
+      if [[ -n "$preflight_skip" ]]; then
+        skip_case "$preflight_skip" "corpus/${id}: preflight says '${shown}' is ${expected} (exit ${expected_rc})"
+      else
+        assert_eq "${expected}|${expected_rc}" "$preflight_actual" \
+          "corpus/${id}: preflight says '${shown}' is ${expected} (exit ${expected_rc}) -- $(consequence_for "$expected")"
+      fi
       ;;
     caller-guard)
       assert_eq "$expected" "$resolver_actual" \
@@ -292,8 +318,13 @@ cli_out="$(node "$LOCATOR_CLI" "$contract_repo" "squad-capabilities.yml")"
 cli_rc=$?
 assert_eq "0" "$cli_rc" \
   "locator CLI: a present manifest exits 0 -- the preflight reads this exact code as 'go and validate the manifest'"
-assert_eq "$(cd "$contract_repo" && pwd -P)/squad-capabilities.yml" "$cli_out" \
-  "locator CLI: a present manifest prints the RESOLVED absolute path and nothing else, because the preflight hands that string straight to the parser"
+if is_windows_git_bash; then
+  # The CLI prints a native C:\... path; the expectation is built from MSYS `pwd -P`.
+  skip_case "MSYS vs native path form" "locator CLI: a present manifest prints the RESOLVED absolute path and nothing else"
+else
+  assert_eq "$(cd "$contract_repo" && pwd -P)/squad-capabilities.yml" "$cli_out" \
+    "locator CLI: a present manifest prints the RESOLVED absolute path and nothing else, because the preflight hands that string straight to the parser"
+fi
 
 node "$LOCATOR_CLI" "$contract_repo" "no-such-manifest.yml" >/dev/null 2>&1
 assert_eq "3" "$?" \
@@ -391,10 +422,16 @@ shipped_repo="$(build_case "shipped-layout" "regular" "squad-capabilities.yml")"
 }
 out="$(bash "${SHIPPED_LIB}/squad-capability-preflight.sh" "$shipped_repo" 2>&1)"
 rc=$?
-assert_eq "0" "$rc" \
-  "preflight: the layout worker/Dockerfile actually ships resolves a manifest path (exit 0) -- drop locate-manifest.js from the COPY line and every session in that image refuses with 69 instead of validating anything"
-assert_contains "$out" "Found capability manifest at" \
-  "preflight: the shipped layout finds the manifest rather than refusing, so the locator is genuinely present in the file list the image is built from"
+if is_windows_git_bash; then
+  # The preflight cannot reach a "present" verdict without a private 0700 workdir.
+  skip_case "no POSIX file modes" "preflight: the layout worker/Dockerfile actually ships resolves a manifest path (exit 0)"
+  skip_case "no POSIX file modes" "preflight: the shipped layout finds the manifest rather than refusing"
+else
+  assert_eq "0" "$rc" \
+    "preflight: the layout worker/Dockerfile actually ships resolves a manifest path (exit 0) -- drop locate-manifest.js from the COPY line and every session in that image refuses with 69 instead of validating anything"
+  assert_contains "$out" "Found capability manifest at" \
+    "preflight: the shipped layout finds the manifest rather than refusing, so the locator is genuinely present in the file list the image is built from"
+fi
 
 # (b) A repository WITH a perfectly good manifest, locator removed. The tempting
 #     failure is to report "no manifest present" and exit 0.
@@ -463,10 +500,15 @@ assert_eq "69" "$rc" \
 env_repo="$(build_case "env-default" "regular" "squad-capabilities.yml")"
 out="$(CAPABILITY_MANIFEST_PATH="" bash "$PREFLIGHT" "$env_repo" 2>&1)"
 rc=$?
-assert_eq "0" "$rc" \
-  "preflight: an EMPTY CAPABILITY_MANIFEST_PATH falls back to squad-capabilities.yml rather than reaching the shared logic as an empty string -- so the module's empty-path guard is unreachable from here, and its absence from this side is framing, not drift"
-assert_contains "$out" "Found capability manifest at squad-capabilities.yml" \
-  "preflight: the empty-variable fallback resolves the DEFAULT manifest, which is the behaviour an operator who unsets the variable depends on"
+if is_windows_git_bash; then
+  skip_case "no POSIX file modes" "preflight: an EMPTY CAPABILITY_MANIFEST_PATH falls back to squad-capabilities.yml"
+  skip_case "no POSIX file modes" "preflight: the empty-variable fallback resolves the DEFAULT manifest"
+else
+  assert_eq "0" "$rc" \
+    "preflight: an EMPTY CAPABILITY_MANIFEST_PATH falls back to squad-capabilities.yml rather than reaching the shared logic as an empty string -- so the module's empty-path guard is unreachable from here, and its absence from this side is framing, not drift"
+  assert_contains "$out" "Found capability manifest at squad-capabilities.yml" \
+    "preflight: the empty-variable fallback resolves the DEFAULT manifest, which is the behaviour an operator who unsets the variable depends on"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. The resolver's decision still reports the unsafe verdict as such.

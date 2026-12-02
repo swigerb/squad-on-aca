@@ -261,8 +261,14 @@ secret_payload="ROUTING_OUTSIDE_SECRET_SHOULD_NEVER_APPEAR"
 printf 'version: 1\nnotes: %s\n' "$secret_payload" > "${outside_dir}/outside.yml"
 ln -s "${outside_dir}/outside.yml" "${repo}/squad-capabilities.yml"
 out="$(node "$RESOLVER" "$repo" --catalog "$CATALOG" --pretty 2>&1)"
-assert_contains "$out" '"route": "fail-closed"' "symlink escape: fails closed"
-assert_contains "$out" '"reason": "manifest-path-unsafe"' "symlink escape: reports an unsafe manifest path"
+if is_windows_git_bash; then
+  # `ln -s` silently copies the file on Git Bash, so there is no symlink to refuse.
+  skip_case "no real symlinks" "symlink escape: fails closed"
+  skip_case "no real symlinks" "symlink escape: reports an unsafe manifest path"
+else
+  assert_contains "$out" '"route": "fail-closed"' "symlink escape: fails closed"
+  assert_contains "$out" '"reason": "manifest-path-unsafe"' "symlink escape: reports an unsafe manifest path"
+fi
 assert_not_contains "$out" "$secret_payload" "symlink escape: target content is never leaked"
 rm -rf "$repo" "$outside_dir"
 

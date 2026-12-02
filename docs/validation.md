@@ -197,6 +197,31 @@ wsl -d Ubuntu -e bash -c 'cd /path/to/repo && bash worker/tests/run-tests.sh'
 
 Use a checkout path that contains no digits when running redaction assertions.
 
+### Windows Git Bash: environment-dependent cases are skipped
+
+The full `run-tests.sh` suite is authoritative on Linux, WSL and CI. Git for Windows' bash (MSYS2) cannot provide the primitives some cases test, so under `uname -s` of `MINGW*`, `MSYS*` or `CYGWIN*` those cases print an explicit line and are counted, instead of failing for reasons unrelated to the code under test:
+
+```text
+SKIP (no real symlinks, Windows Git Bash): corpus/symlink-inside-tree: resolver says ...
+```
+
+| Reason in the `SKIP (...)` line | Why Git Bash cannot run the case |
+|---|---|
+| `no real symlinks` | `ln -s` copies the target unless Windows developer mode and `MSYS=winsymlinks:nativestrict` are set, so symlink-refusal and symlink-escape cases cannot build their fixture. |
+| `no POSIX file modes` | NTFS has no `0700`/`0600`/`-x`. Scripts that insist on a private work directory or token file refuse to run (exit `78`), and permission-denial checks cannot be arranged. |
+| `no pgrep/pkill` | Git for Windows ships neither, so process-group orphan checks cannot observe anything. |
+| `MSYS path translation` / `MSYS vs native path form` | MSYS rewrites arguments such as `--command-prefix /squad`, and native `node.exe` prints `C:\...` paths where the expectation is an MSYS `/tmp/...` path. |
+| `grep CR-pattern quirk` | Git Bash `grep` does not match a literal CR pattern the way GNU grep on Linux does. |
+| `POSIX-only suite` | Whole-file skip (exit `77`) for `test_fixture_backend_timeout.sh`, which needs a bash backend executable by native `node.exe`. |
+
+Rules the harness enforces, so a skip can never hide a Linux regression:
+
+- Every skip goes through `skip_case` / `skip_suite` in `worker/tests/lib/assert.sh` and `worker/tests/lib/platform.sh`, guarded by `is_windows_git_bash`, which reads only `uname -s`. Off Windows those helpers FAIL the case rather than skip it.
+- `run-tests.sh` prints `Case skips (Windows Git Bash only): N` after the `Suites:` line. Linux and CI report `0`. The `Suites: P passed, F failed, S skipped.` line and the exit status are unchanged; whole-file skips still count in `S`.
+- The unit tests in `worker/tests/test_run_tests.sh` stub `uname` to prove the predicate is false for `Linux` and true for `MINGW64_NT`.
+
+On Git Bash a full run takes roughly 40 minutes and three suites (`test_model_pin.sh`, `test_session_deadline.sh`, `test_governance_guard.sh`) exceed the 120 s per-suite default, so set `SQUAD_ACA_TEST_SUITE_TIMEOUT=600`.
+
 ## PowerShell validation in CI
 
 The `powershell-validation` job runs `scripts/validate.ps1` on `windows-latest`. The check is offline and uses pwsh 7 plus Git Bash preinstalled on the runner.
@@ -334,7 +359,7 @@ If validation fails after a deploy or config change, follow [rollback.md](rollba
 
 - Live telemetry and session checks require an ACA deployment and Azure credentials.
 - `bash -n` requires `bash` on PATH.
-- `worker/tests/run-tests.sh` needs Linux/WSL.
+- `worker/tests/run-tests.sh` is authoritative on Linux/WSL/CI. On Windows Git Bash it runs, but skips the environment-dependent cases listed under "Windows Git Bash: environment-dependent cases are skipped".
 - `scripts/validate.ps1` is Windows-only.
 - Secret scans are pattern-based.
 - **Externalized Squad state not supported:** Squad on ACA requires the Squad team state to live in the repository's own `.squad/` directory. squad-aca clones a repo into an ephemeral container, hardens and commits/pushes `.squad/` in that checkout only — if the real state lives elsewhere, the governance lock and audit trail protect a directory that does not hold it. `.squad/config.json` is only "live" to Squad itself (and to squad-aca's detection) when it has both a numeric `version` and a string `teamRoot`; anything else (no config.json, or one missing either field) is ordinary local state. Given a live config: `stateLocation: "external"` (written by `squad externalize`) or a `teamRoot` other than `.` (a satellite/remote team root) are both refused. `squad-aca doctor` reports this as a failed "Squad state location" check rather than using the worker's exit 78; `squad-aca run` refuses to start through a PowerShell `throw` (exit 1) with a message naming the cause; the worker (`entrypoint.sh`) detects it right after cloning the repo, before `squad init`, the health gate, or policy hardening, and fails closed with exit 78. The remedy is to run `squad internalize`, or point `teamRoot` back at `.`, before dispatching to ACA. See issue [#117](https://github.com/swigerb/squad-on-aca/issues/117).

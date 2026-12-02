@@ -29,6 +29,13 @@ source "${TEST_DIR}/lib/assert.sh"
 source "${TEST_DIR}/lib/deps.sh"
 require_deps git
 
+# Whole-suite skip, not per-case: the gate insists the token file be mode 0600
+# and returns 78 otherwise, which NTFS cannot provide, so every case below is
+# decided by that refusal instead of by the behaviour it names.
+if is_windows_git_bash; then
+  skip_suite "no POSIX file modes" "squad-token-preflight.sh needs a 0600 token file"
+fi
+
 echo "== squad-token-preflight.sh =="
 
 WORK="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/squad-token-preflight-test.XXXXXXXXXXXX")" || {

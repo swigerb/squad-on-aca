@@ -136,8 +136,14 @@ printf 'legit\n' >"${REPO1}/.squad-pr/title"
 rm -f "${REPO1}/.squad-pr/title"
 ln -s /etc/hostname "${REPO1}/.squad-pr/title"
 out="$(squad_pr_content_read_title "$REPO1" 2>/dev/null)"; rc=$?
-assert_eq "2" "$rc" ".squad-pr/title being a symlink is REFUSED (rc=2), not followed"
-assert_eq "" "$out" "...and nothing is printed -- the symlink target is never read"
+if is_windows_git_bash; then
+  # `ln -s` silently copies on Git Bash, so there is no symlink to refuse.
+  skip_case "no real symlinks" ".squad-pr/title being a symlink is REFUSED (rc=2), not followed"
+  skip_case "no real symlinks" "...and nothing is printed -- the symlink target is never read"
+else
+  assert_eq "2" "$rc" ".squad-pr/title being a symlink is REFUSED (rc=2), not followed"
+  assert_eq "" "$out" "...and nothing is printed -- the symlink target is never read"
+fi
 rm -f "${REPO1}/.squad-pr/title"
 printf 'legit\n' >"${REPO1}/.squad-pr/title"
 
@@ -147,7 +153,11 @@ mkdir -p "$target_dir"
 printf 'target title\n' >"${target_dir}/title"
 ln -s "$target_dir" "${REPO1}/.squad-pr"
 out="$(squad_pr_content_read_title "$REPO1" 2>/dev/null)"; rc=$?
-assert_eq "2" "$rc" "a symlinked .squad-pr DIRECTORY itself is also refused, not just a symlinked leaf file"
+if is_windows_git_bash; then
+  skip_case "no real symlinks" "a symlinked .squad-pr DIRECTORY itself is also refused, not just a symlinked leaf file"
+else
+  assert_eq "2" "$rc" "a symlinked .squad-pr DIRECTORY itself is also refused, not just a symlinked leaf file"
+fi
 rm -f "${REPO1}/.squad-pr"
 mkdir -p "${REPO1}/.squad-pr"
 
