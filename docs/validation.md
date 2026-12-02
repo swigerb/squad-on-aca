@@ -303,7 +303,14 @@ Check `worker/Dockerfile` pins:
 - Squad `2.0.0` from the `github/squad` release bundle `squad-linux-x64.tar.gz` (SHA-256 `fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f`, verified with `sha256sum -c` at build time; `squad --version` and `/opt/squad/BUNDLE-INFO.json` report it);
 - squad-hub `squad-hub@0.7.3` (source default; see `SQUAD_HUB_SPEC` in Dockerfile). Existing deployments retain their installed version until the worker image is rebuilt and rolled out.
 
-The Aspire Dashboard image is pinned to the exact tag `13.6.5`, identically in `scripts/deploy.ps1`, `aspire/Squad.Aca.AppHost/AppHost.cs` and `appsettings.json` (`validate.ps1` asserts the three agree and none floats). Bump all three together after checking the `dotnet/aspire-dashboard` tags on MCR.
+The Aspire Dashboard image is pinned to `mcr.microsoft.com/aspire/dashboard:17.0.0`, identically in `scripts/deploy.ps1`, `aspire/Squad.Aca.AppHost/AppHost.cs` and `appsettings.json`. `validate.ps1` checks four things:
+
+- the three tags agree;
+- none of them floats;
+- the tag's major version matches `Aspire.Hosting.AppHost`;
+- nothing references the legacy `mcr.microsoft.com/dotnet/aspire-dashboard` repository.
+
+Aspire 17 moved the image to `aspire/dashboard`. The legacy repository, including its `:latest` tag, stays on the 13.x servicing line, so you won't find 17.x tags there. When you bump `Aspire.Hosting.AppHost`, bump all three dashboard tags together after checking the `aspire/dashboard` tags on MCR.
 
 `validate.ps1` also has a "Dependency pins" section. It statically asserts that every `uses:` ref in `.github/workflows` is a 40-hex commit SHA with a `# vX.Y.Z` comment, that `actions/checkout`, `actions/github-script` and `azure/login` each resolve to one reviewed SHA, that `.github/dependabot.yml` is version 2 with `github-actions`, `nuget` and `dotnet-sdk` updates, and that `worker/telemetry/package.json` pins exact OpenTelemetry versions whose `package-lock.json` is registry-neutral: no entry has a `resolved` URL, the lock contains no registry URL at all, and every entry carries a sha512 `integrity` hash. npm therefore fetches each pinned version from whichever registry the environment is configured for (a maintainer's proxy, or the image's default registry in CI, ACR Tasks and Azure Container Apps) and rejects any tarball whose hash differs. The telemetry smoke installs that lock with `npm ci --ignore-scripts`; it never resolves OpenTelemetry packages at run time. The lock is not Dependabot-managed because an update would rewrite it with registry-specific `resolved` URLs: refresh it by hand, strip `resolved`, keep sha512 integrity, and re-run the smoke.
 
