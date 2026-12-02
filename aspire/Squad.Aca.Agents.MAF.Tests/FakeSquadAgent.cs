@@ -32,6 +32,23 @@ internal sealed class FakeSquadAgent : ISquadAgent
     /// <summary>Invoked before each <see cref="GetSessionStatusAsync"/> returns.</summary>
     public Action<int>? OnStatusRead { get; set; }
 
+    /// <summary>
+    /// When set, every status read stays pending until the token it was handed is
+    /// cancelled — a stalled control-plane call, which the synchronous scripted
+    /// reads cannot reproduce.
+    /// </summary>
+    public bool StallStatusReads { get; set; }
+
+    /// <summary>Stalled reads that have started.</summary>
+    public int StalledReadsStarted { get; private set; }
+
+    /// <summary>
+    /// Stalled reads that were cancelled AND have finished unwinding. The real
+    /// invoker kills its owned CLI process on that same cancellation, so a read
+    /// that never settles here is a process the adapter abandoned.
+    /// </summary>
+    public int StalledReadsSettled { get; private set; }
+
     /// <summary>Every dispatch request, in order.</summary>
     public List<SquadSessionRequest> DispatchRequests { get; } = [];
 
@@ -74,6 +91,11 @@ internal sealed class FakeSquadAgent : ISquadAgent
         OnStatusRead?.Invoke(StatusReads.Count);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (StallStatusReads)
+        {
+            return StalledReadAsync(cancellationToken);
+        }
+
         if (_statuses.Count > 0)
         {
             return Task.FromResult(_statuses.Dequeue());
@@ -83,6 +105,18 @@ internal sealed class FakeSquadAgent : ISquadAgent
             RepeatingStatus ?? throw new InvalidOperationException(
                 "FakeSquadAgent ran out of scripted statuses and has no RepeatingStatus; " +
                 "the adapter polled more times than the test expected."));
+    }
+
+    private Task<SquadSessionStatus> StalledReadAsync(CancellationToken cancellationToken)
+    {
+        StalledReadsStarted++;
+        var pending = new TaskCompletionSource<SquadSessionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        cancellationToken.Register(() =>
+        {
+            StalledReadsSettled++;
+            pending.TrySetCanceled(cancellationToken);
+        });
+        return pending.Task;
     }
 
     public Task CancelSessionAsync(SquadExecutionHandle handle, CancellationToken cancellationToken = default)

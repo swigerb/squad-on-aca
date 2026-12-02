@@ -419,9 +419,10 @@ fi
 # team, registry-charters, routing, state-backend, and env-vars, and is built
 # for "gate dispatch on readiness" (verified against the published
 # @bradygaster/squad-cli@0.13.1 package's dist/cli/commands/health.js, and
-# re-verified unchanged against the 1.0.1 release bundle -- issue #148 --
+# re-verified against the 1.0.1 and 2.0.0 release bundles -- issues #148, #163 --
 # overall `status` is `pass`/`fail` only, no `warn`; each check's own
-# `status` is `pass`/`fail`/`skip`; failing check ids live at
+# `status` is `pass`/`fail`/`skip` (2.0.0 adds `info`/`warn` per check, which
+# this gate ignores: only `fail` is acted on); failing check ids live at
 # `.checks[].id`; `squad health` itself exits 0 either way, so only the parsed
 # `status` is trusted). Gating here -- AFTER `squad init`/SubSquad activation
 # finishes writing the governance state those checks read, and BEFORE
@@ -1233,19 +1234,23 @@ case "${SQUAD_MODE:-smoke}" in
     log "Running OpenTelemetry smoke signal."
     tmpdir="$(mktemp -d)"
     cd "$tmpdir"
-    npm init -y >/dev/null
-    npm install --silent \
-      @opentelemetry/api \
-      @opentelemetry/api-logs \
-      @opentelemetry/sdk-node \
-      @opentelemetry/sdk-metrics \
-      @opentelemetry/sdk-logs \
-      @opentelemetry/exporter-trace-otlp-proto \
-      @opentelemetry/exporter-metrics-otlp-proto \
-      @opentelemetry/exporter-logs-otlp-proto
+    # The dependency tree is committed (worker/telemetry/package.json plus a
+    # package-lock.json whose every `resolved` URL is on the approved package
+    # feed) and shipped read-only in the image. `npm ci` installs exactly that
+    # tree: no transitive package is resolved at run time, and a missing or
+    # out-of-sync lock fails loudly instead of falling back to a fresh
+    # resolution. The NodeSDK 0.30x line silently ignores the old
+    # `metricReader` option and registers the logs API through
+    # @opentelemetry/api, which is why the top-level pins are exact.
+    telemetry_deps_dir="${SQUAD_TELEMETRY_DEPS_DIR:-/usr/local/lib/squad-on-aca/telemetry}"
+    if [ ! -f "$telemetry_deps_dir/package.json" ] || [ ! -f "$telemetry_deps_dir/package-lock.json" ]; then
+      log "FATAL: telemetry-smoke needs the committed dependency lock ($telemetry_deps_dir/package.json and package-lock.json); refusing to resolve OpenTelemetry packages at run time."
+      exit 1
+    fi
+    cp "$telemetry_deps_dir/package.json" "$telemetry_deps_dir/package-lock.json" .
+    npm ci --ignore-scripts --no-audit --no-fund --silent
     cat > telemetry-smoke.mjs <<'NODE'
-import { trace, metrics } from '@opentelemetry/api';
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { trace, metrics, logs, SeverityNumber } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
@@ -1269,10 +1274,10 @@ const logExporter = new OTLPLogExporter({ url: `${httpEndpoint}/v1/logs`, header
 
 const sdk = new NodeSDK({
   traceExporter,
-  metricReader: new PeriodicExportingMetricReader({
+  metricReaders: [new PeriodicExportingMetricReader({
     exporter: metricExporter,
     exportIntervalMillis: 1000,
-  }),
+  })],
   logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: logExporter })],
 });
 

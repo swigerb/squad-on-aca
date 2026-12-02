@@ -464,6 +464,10 @@ $loginServer = az acr show --name $AcrName --resource-group $ResourceGroupName -
 # fails ungracefully if it's not run from the root dir"), and the preflight at
 # the top of this script now refuses that case before anything is built.
 az acr build --registry $AcrName --image "squad-worker:$ImageTag" --file $dockerfilePath $repoRoot
+$acrBuildExitCode = $LASTEXITCODE
+if ($acrBuildExitCode -ne 0) {
+    throw "'az acr build' failed with exit code $acrBuildExitCode, so no worker image tagged $ImageTag was published to $AcrName. Nothing after the build was run. Read the build log above, fix it, and re-run."
+}
 az account set --subscription $SubscriptionId
 $image = "$loginServer/squad-worker:$ImageTag"
 
@@ -672,7 +676,7 @@ properties:
   template:
     containers:
     - name: aspire
-      image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+      image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
       env:
       - name: DASHBOARD__FRONTEND__AUTHMODE
         value: BrowserToken

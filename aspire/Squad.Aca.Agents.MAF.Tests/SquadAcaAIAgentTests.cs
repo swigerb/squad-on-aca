@@ -465,6 +465,104 @@ public class SquadAcaAIAgentTests
     }
 
     // -----------------------------------------------------------------------
+    // 4b. A status read that never returns is bounded by the run deadline.
+    // -----------------------------------------------------------------------
+
+    // A guard so an unbounded read fails the test instead of hanging the run.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+
+    private static FakeSquadAgent StalledReads() =>
+        new()
+        {
+            DispatchResult = Fixtures.AcaJobDispatch(),
+            StallStatusReads = true,
+        };
+
+    [Fact]
+    public async Task Timeout_WhileAStatusReadIsStalled_EndsTheRunAtTheDeadlineAndStopsTheSession()
+    {
+        FakeSquadAgent inner = StalledReads();
+        (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(10), inner);
+
+        SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
+            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+
+        Assert.Equal(TimeSpan.FromMinutes(10), error.Elapsed);
+        Assert.Equal(Fixtures.JobHandle, error.Handle.Value);
+        FakeSquadAgent.StopCall stop = Assert.Single(squad.StopCalls);
+        Assert.False(stop.TokenAlreadyCancelled);
+        Assert.True(error.SessionCancelled);
+
+        // The abandoned read must be cancelled and unwound: the real invoker kills
+        // its owned CLI process on exactly that cancellation.
+        Assert.Equal(1, squad.StalledReadsStarted);
+        Assert.Equal(1, squad.StalledReadsSettled);
+    }
+
+    [Fact]
+    public async Task Timeout_WhileAStatusReadIsStalled_AlsoEndsTheStreamingSurface()
+    {
+        FakeSquadAgent inner = StalledReads();
+        (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(10), inner);
+
+        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(async () =>
+        {
+            await foreach (AgentResponseUpdate _ in agent.RunStreamingAsync("long job"))
+            {
+            }
+        }).WaitAsync(HangGuard);
+
+        Assert.Single(squad.StopCalls);
+        Assert.Equal(1, squad.StalledReadsSettled);
+    }
+
+    [Fact]
+    public async Task Timeout_WhileAStatusReadIsStalled_LeavesTheSessionWhenTheCallerOptedOut()
+    {
+        FakeSquadAgent inner = StalledReads();
+        (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(
+            o =>
+            {
+                o.RunTimeout = TimeSpan.FromMinutes(10);
+                o.CancelSessionOnTimeout = false;
+            },
+            inner);
+
+        SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
+            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+
+        Assert.Empty(squad.StopCalls);
+        Assert.False(error.SessionCancelled);
+        Assert.Equal(1, squad.StalledReadsSettled);
+    }
+
+    [Fact]
+    public async Task CallerCancellation_WhileAStatusReadIsStalled_IsStillCancellationNotATimeout()
+    {
+        FakeSquadAgent inner = StalledReads();
+        (SquadAcaAIAgent agent, FakeSquadAgent squad, FakePollingClock clock) = Build(
+            o => o.RunTimeout = TimeSpan.FromMinutes(10), inner);
+        using var cts = new CancellationTokenSource();
+
+        // Wait #1 is the poll interval; wait #2 is the read's budget.
+        clock.OnDelay = n =>
+        {
+            if (n == 2)
+            {
+                cts.Cancel();
+            }
+        };
+
+        Exception error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => agent.RunAsync("long job", cancellationToken: cts.Token).WaitAsync(HangGuard));
+
+        Assert.IsNotType<SquadAgentRunTimeoutException>(error);
+        FakeSquadAgent.StopCall stop = Assert.Single(squad.StopCalls);
+        Assert.False(stop.TokenAlreadyCancelled);
+        Assert.Equal(1, squad.StalledReadsSettled);
+    }
+
+    // -----------------------------------------------------------------------
     // 5. The polling schedule.
     // -----------------------------------------------------------------------
 

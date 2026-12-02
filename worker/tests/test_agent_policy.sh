@@ -152,7 +152,7 @@ assert_not_contains "$autonomous_flags" "--allow-all-urls" "autonomous: --allow-
 # "required for non-interactive mode", and there is no interactive approver in a
 # container on EITHER plane. It is not the escalation — --allow-all-paths and
 # --allow-all-urls were. Deny rules take precedence over it (verified against
-# @github/copilot 1.0.69-2, `copilot help permissions`).
+# @github/copilot 1.0.116, `copilot help permissions`).
 assert_contains "$autonomous_flags" "--allow-all-tools" "autonomous: --allow-all-tools is retained for non-interactive operation"
 
 # Never prompt on an unattended run: a prompt with nobody there is a hang.

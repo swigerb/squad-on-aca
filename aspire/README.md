@@ -13,7 +13,7 @@ plane. These projects add a separate, opt-in path that layers cleanly on top:
 | Layer | Responsibility | Where |
 | --- | --- | --- |
 | **Aspire** | Models resources (the Aspire Dashboard OTLP sink + the `squad-worker` container) as code | `Squad.Aca.AppHost` |
-| **Agent contract** | Dispatches a Squad session from .NET over `squad-aca --json` | `Squad.Aca.Agents` (net9.0, zero package references) |
+| **Agent contract** | Dispatches a Squad session from .NET over `squad-aca --json` | `Squad.Aca.Agents` (net11.0, zero package references) |
 | **Agent Framework** | Exposes that contract as a MAF `AIAgent` | `Squad.Aca.Agents.MAF` (the only `Microsoft.Agents.AI` reference) |
 | **ACA** | Remains the production execution substrate | `../scripts/deploy.ps1` |
 | **Squad** | Remains the orchestration system inside the worker | `../worker` |
@@ -25,13 +25,15 @@ Dashboard before dispatching work to ACA.
 
 ```
 aspire/
+  global.json                  # pins the .NET 11 SDK (11.0.100, no prerelease)
+  Directory.Build.props        # NuGet audit gate: advisories are build errors
   Squad.Aca.sln
   Squad.Aca.AppHost/
     Squad.Aca.AppHost.csproj   # Aspire AppHost project
     AppHost.cs                 # models the dashboard + optional worker container
     appsettings.json           # non-secret defaults
     appsettings.Development.json  # gitignored; put local overrides/tokens here
-  Squad.Aca.Agents/            # net9.0, ZERO package references
+  Squad.Aca.Agents/            # net11.0, ZERO package references
     AgentAbstraction.cs        # ISquadAgent + its records (the contract)
     AcaSquadAgent.cs           # ISquadAgent over `squad-aca --json`
     ISquadCliInvoker.cs        # the fakeable process seam
@@ -41,7 +43,7 @@ aspire/
     SquadAgentExceptions.cs
     SecretRedactor.cs
   Squad.Aca.Agents.Tests/      # xunit, fully offline
-  Squad.Aca.Agents.MAF/        # net9.0, the ONLY Microsoft.Agents.AI reference
+  Squad.Aca.Agents.MAF/        # net11.0, the ONLY Microsoft.Agents.AI reference
     SquadAcaAIAgent.cs         # AIAgent over ISquadAgent (dispatch, poll, stop)
     SquadAcaAgentOptions.cs    # long-run mode, timeout, backoff, stop budget
     SquadAcaAgentRunOptions.cs # per-run overrides (AgentRunOptions subclass)
@@ -63,7 +65,7 @@ aspire/
 ```
 MAF pipeline
   └─ AIAgent                (Squad.Aca.Agents.MAF, the only Microsoft.Agents.AI reference)
-       └─ ISquadAgent       (this library, net9.0, zero package references)
+       └─ ISquadAgent       (this library, net11.0, zero package references)
             └─ squad-aca --json  ->  ACA Job | ACA Sandbox
 ```
 
@@ -73,10 +75,11 @@ Three properties are deliberate and enforced:
   `<PackageReference>` appears in `Squad.Aca.Agents.csproj`. A restore failure
   in the Agent Framework adapter must not be able to take the contract — and
   everything that depends on it — down with it.
-- **`net9.0`.** The AppHost is `net9.0`, so a `net10.0` contract could not be
-  referenced from it without an unrelated Aspire bump; `Microsoft.Agents.AI`
-  targets `net8.0`+, so the adapter on `net8.0`/`9.0`/`10.0` can reference this
-  without an SDK bump either.
+- **`net11.0`, like every project here.** All six projects target `net11.0` and
+  `global.json` pins the 11.0 SDK, so the contract, the adapter, the sample, the
+  tests and the AppHost can reference one another with no seam where one end
+  must lag the other. The contract still has no package references, so its
+  target framework drags no dependency with it.
 - **`--json`, not output parsing.** `AcaSquadAgent` talks to the control plane
   through `squad-aca run|status|sessions --json`. The human-readable output is
   pinned byte-for-byte by 22 golden captures whose purpose is to catch
@@ -121,23 +124,31 @@ Full rationale, the pinned version, the polling schedule and the MEAI001 finding
 
 ## Package references
 
-The AppHost pins the following (already in `Squad.Aca.AppHost.csproj`):
+The AppHost is a plain `Microsoft.NET.Sdk` project (the `Aspire.AppHost.Sdk` is
+obsolete in Aspire 17, diagnostic `ASPIRE012`) and pins:
 
-- SDK: `Aspire.AppHost.Sdk` `9.4.0`
-- `Aspire.Hosting.AppHost` `9.4.0`
+- `Aspire.Hosting.AppHost` `17.0.0`
+- the standalone dashboard image `mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5`
+  (`Squad:AspireDashboardTag`), the same tag `scripts/deploy.ps1` deploys.
 
 The Microsoft **Agent Framework** package `Microsoft.Agents.AI` is pinned at an
-exact **`1.16.0`** in `Squad.Aca.Agents.MAF` and referenced **nowhere else**. It
+exact **`1.28.0`** in `Squad.Aca.Agents.MAF` and referenced **nowhere else**. It
 has since reached GA, but the quarantine stays: a stable package is not a frozen
 one, part of the surface the adapter uses is still `[Experimental]`, and the cost
 of the separation is one `.csproj`. Do not add the package to
 `Squad.Aca.Agents`, which `scripts/validate.ps1` enforces along with the exact
 pin, the one-way dependency, and solution membership.
 
+`aspire/Directory.Build.props` makes NuGet vulnerability advisories (direct and
+transitive) build errors; `scripts/validate.ps1` also runs
+`dotnet list package --vulnerable` and `--deprecated` with `--include-transitive`.
+
 ## Prerequisites
 
-- .NET SDK 9.0+ (validated with the 10.0 SDK targeting `net9.0`).
-- .NET 9 runtime present (`dotnet --list-runtimes`).
+- The **.NET 11 SDK** (`11.0.100`, pinned by `aspire/global.json`; `dotnet --list-sdks`).
+  An older SDK cannot build this solution; `validate.ps1` reports that as a SKIP,
+  or a failure under `-RunDotnet`.
+- .NET 11 runtime present (`dotnet --list-runtimes`).
 - A container runtime (Docker/Podman) if you want Aspire to actually start the
   dashboard/worker containers. Building the solution does not require one.
 - Network access to `nuget.org` for the first restore.

@@ -30,7 +30,7 @@ A 3-minute tour: `squad-aca doctor`, a session dispatched to its own ACA job, th
 | Governance-path protection | `.squad/` policy, identity, and audit state is made read-only and hash-verified for the session; a violation fails the run and pushes nothing |
 | Event-driven trigger | A GitHub Actions workflow (`squad-dispatch.yml`) fires on an issue label or a `/squad-aca` comment, federates to Azure by OIDC, and starts the ACA session job. Actions is the trigger transport; the decision, lease, and run stay in Azure |
 | Duplicate-dispatch protection | A durable lease is claimed before compute is requested, shared by the CLI, Ralph, the watcher, and the Actions trigger (`squad-aca leases`) |
-| Callable as an agent (opt-in) | Exposed as a Microsoft Agent Framework `AIAgent` (`Microsoft.Agents.AI` 1.16.0) in `aspire/Squad.Aca.Agents.MAF`, over a framework-free `ISquadAgent` contract |
+| Callable as an agent (opt-in) | Exposed as a Microsoft Agent Framework `AIAgent` (`Microsoft.Agents.AI` 1.28.0) in `aspire/Squad.Aca.Agents.MAF`, over a framework-free `ISquadAgent` contract |
 | CI/CD | GitHub Actions workflow with Azure OIDC login |
 
 ## Quick start
@@ -61,7 +61,7 @@ The Squad team runs in ACA.
 - **GitHub**: `gh` CLI authenticated (`gh auth login`) and `gh auth setup-git` configured, plus a token valid for Copilot CLI headless auth. Use a separate `COPILOT_GITHUB_TOKEN` when your policy requires token separation.
 - **Local tooling**: PowerShell 5.1+ or PowerShell 7, Git, and Node.js/npm for the Squad and Copilot CLIs. `bash` is needed only for the worker entrypoint syntax check in `scripts/validate.ps1`.
 - **Telemetry**: the default OTLP sink is a standalone Aspire Dashboard running as a Container App. It uses browser-token UI auth and OTLP API-key auth. OTLP ports are internal to the ACA environment.
-- **Optional .NET/Aspire path**: the `aspire/` projects require the .NET SDK 9.0+ and a .NET 9 runtime. They are opt-in and not needed for the default ACA flow. See [aspire/README.md](aspire/README.md).
+- **Optional .NET/Aspire path**: the `aspire/` projects require the .NET 11 SDK (pinned in `aspire/global.json`) and a .NET 11 runtime. They are opt-in and not needed for the default ACA flow. See [aspire/README.md](aspire/README.md).
 
 Deployment writes secrets and tokens to the local, gitignored `deploy.outputs.json`. Keep it private and never commit it.
 
@@ -202,7 +202,7 @@ The helper starts `SQUAD_MODE=new-project`, initializes Squad state in the ACA s
 
 ## Ralph and watcher
 
-The worker image contains Node.js, Azure CLI, GitHub CLI, Copilot CLI `@github/copilot@1.0.69-2`, Squad `1.0.1` (installed from the official GitHub release bundle, `squad-linux-x64.tar.gz`, SHA-256 pinned and verified at build time; see `/opt/squad/BUNDLE-INFO.json` or `squad --version` in the image), and squad-hub `squad-hub@0.7.2` by default. This source pin takes effect only in new images built after Hub v0.7.2 is published to npm; existing deployments do not update automatically. Ralph is a scheduled job mode in that image. `caj-squad-aca-ralph` runs `SQUAD_MODE=ralph` every 5 minutes, polls GitHub issues, marks actionable issues as dispatched, and starts new `caj-squad-aca-session` runs.
+The worker image contains Node.js, Azure CLI, GitHub CLI, Copilot CLI `@github/copilot@1.0.116`, Squad `2.0.0` (installed from the official `github/squad` GitHub release bundle, `squad-linux-x64.tar.gz`, SHA-256 pinned and verified at build time; see `/opt/squad/BUNDLE-INFO.json` or `squad --version` in the image), and squad-hub `squad-hub@0.7.3` by default. This source pin takes effect only in new images built from it; existing deployments do not update automatically. Ralph is a scheduled job mode in that image. `caj-squad-aca-ralph` runs `SQUAD_MODE=ralph` every 5 minutes, polls GitHub issues, marks actionable issues as dispatched, and starts new `caj-squad-aca-session` runs.
 
 Run a watcher:
 

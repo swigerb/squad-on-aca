@@ -76,7 +76,7 @@ jobs:
       reviewer: ${{ steps.manual_inputs.outputs.reviewer }}
       watchOnly: ${{ steps.manual_inputs.outputs.watchOnly }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Decide whether this event is a trigger
         id: decide
@@ -209,10 +209,10 @@ jobs:
                         # by the first live end-to-end run, not by any offline gate.
       issues: write     # apply the shared 'squad-aca:dispatched' marker Ralph also uses
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Azure login via OIDC
-        uses: azure/login@v2
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}

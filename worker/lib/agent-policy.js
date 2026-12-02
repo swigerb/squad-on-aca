@@ -28,8 +28,8 @@
  * rather than a claim.
  *
  * WHAT THE COPILOT CLI ACTUALLY GIVES US (verified against @github/copilot
- * 1.0.69-2, the version pinned in worker/Dockerfile, via `copilot help
- * permissions`)
+ * 1.0.116, the version pinned in worker/Dockerfile, via `copilot help
+ * permissions`; 1.0.69-2 gave the same answers for everything below)
  * ---------------------------------------------------------------------------
  *   * `--deny-tool <pattern>` with patterns `shell(cmd)`, `write`,
  *     `<mcp-server>(tool)` and `url(...)`. "Denial rules always take precedence

@@ -1,0 +1,42 @@
+version: 2
+updates:
+  # Active workflow actions are pinned to full commit SHAs with a `# vX.Y.Z`
+  # comment; Dependabot keeps the SHA and the comment in step.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The six .NET projects under aspire/ (net11.0, pinned by aspire/global.json).
+  - package-ecosystem: nuget
+    directory: /aspire
+    schedule:
+      interval: weekly
+    groups:
+      dotnet-packages:
+        patterns: ["*"]
+
+  # The SDK pin in aspire/global.json (stable 11.0.x only, see validate.ps1).
+  - package-ecosystem: dotnet-sdk
+    directory: /aspire
+    schedule:
+      interval: weekly
+
+  # Deliberately NOT listed: worker/telemetry (npm). Its package-lock.json holds
+  # resolved URLs on the approved npm proxy (packagefeedproxy.microsoft.io/npm).
+  # Hosted-updater access to that proxy has not been verified, and the repository
+  # may use no other npm registry. It is refreshed through the proxy and checked
+  # by scripts/validate.ps1 ("Dependency pins" section).
+
+  # worker/Dockerfile base image (digest-pinned). The Squad bundle, @github/copilot
+  # and squad-hub pins are ARG/npm values Dependabot cannot see; they are asserted
+  # by scripts/validate.ps1 and refreshed by hand with compatibility evidence.
+  # worker/images/python is intentionally not listed: its FROM lines are private
+  # ACR references with recorded image evidence (config/image-evidence).
+  - package-ecosystem: docker
+    directory: /worker
+    schedule:
+      interval: weekly

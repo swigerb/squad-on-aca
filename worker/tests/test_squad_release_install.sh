@@ -19,8 +19,9 @@
 #      squadVersion in BUNDLE-INFO.json fails the RUN.
 #   4. The installed tree has every write bit stripped and is chowned
 #      root:root (recorded), so the runtime users cannot modify it.
-#   5. Static: the pinned ARGs are 1.0.1 / the published checksum, the
-#      download goes to a FILE (never piped into a shell or into tar), and
+#   5. Static: the pinned ARGs are 2.0.0 / the published checksum, the
+#      download comes from the github/squad release and goes to a FILE (never
+#      piped into a shell or into tar), and
 #      `sha256sum -c` runs before `tar`.
 set -uo pipefail
 
@@ -51,9 +52,9 @@ SQUAD_SHA256_PIN="$(sed -n 's/^ARG SQUAD_SHA256=//p' "$DOCKERFILE" | head -n 1)"
 # 5. Static shape of the pin and the RUN block.
 # ---------------------------------------------------------------------------
 echo "-- static: pins and RUN shape --"
-assert_eq "1.0.1" "$SQUAD_VERSION_PIN" "worker/Dockerfile pins ARG SQUAD_VERSION=1.0.1"
-assert_eq "283a1893be9ddad11056dcc8bd0673eff6b48a789bbf523b3f7ec31994d27ac7" "$SQUAD_SHA256_PIN" \
-  "worker/Dockerfile pins ARG SQUAD_SHA256 to the squad-linux-x64.tar.gz checksum published in the v1.0.1 SHA256SUMS.txt"
+assert_eq "2.0.0" "$SQUAD_VERSION_PIN" "worker/Dockerfile pins ARG SQUAD_VERSION=2.0.0"
+assert_eq "fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f" "$SQUAD_SHA256_PIN" \
+  "worker/Dockerfile pins ARG SQUAD_SHA256 to the squad-linux-x64.tar.gz checksum published in the v2.0.0 SHA256SUMS.txt"
 
 # The RUN instruction that installs the bundle: from the line that opens it to
 # the first line that does not end in a continuation backslash.
