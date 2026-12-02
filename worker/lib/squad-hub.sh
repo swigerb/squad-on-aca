@@ -233,6 +233,44 @@ squad_hub_enabled() {
   return 0
 }
 
+# Prints the numeric `exp` (epoch seconds) of a device token, or nothing. Only
+# the body is decoded, inside node, and the token travels by environment, never
+# argv or a log. Undecodable is not invalid: the hub is the authority, so the
+# caller proceeds as before.
+squad_hub_token_exp() {
+  command -v node >/dev/null 2>&1 || return 0
+  SQUAD_HUB_TOKEN_VALUE="${SQUAD_HUB_TOKEN:-}" node -e '
+    try {
+      const body = process.env.SQUAD_HUB_TOKEN_VALUE.split(".")[1];
+      const exp = JSON.parse(Buffer.from(body, "base64url").toString("utf8")).exp;
+      if (typeof exp === "number" && Number.isFinite(exp)) process.stdout.write(String(Math.floor(exp)));
+    } catch (e) {}
+  ' 2>/dev/null || true
+}
+
+# Refuse an expired device token with a clear message instead of a bare 401 at
+# attach, and warn when it expires within 7 days so a long-running replica
+# cannot hide an impending expiry. SQUAD_HUB_NOW_EPOCH overrides the clock.
+squad_hub_check_token_expiry() {
+  local exp now iso remaining
+  exp="$(squad_hub_token_exp)"
+  [[ "$exp" =~ ^[0-9]+$ ]] || return 0
+  now="${SQUAD_HUB_NOW_EPOCH:-$(date +%s)}"
+  iso="$(date -u -d "@${exp}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || iso="epoch ${exp}"
+  if (( exp <= now )); then
+    squad_hub_abort \
+      "hub device token expired at ${iso}." \
+      "The hub refuses an expired token with HTTP 401. Mint a new one and update the squad-hub-token secret:" \
+      "  squad-hub device-token --hub <url> --token <your own token> --prefix aca- --ttl-hours <n>"
+  fi
+  remaining=$(( exp - now ))
+  if (( remaining <= 7 * 86400 )); then
+    squad_hub_log "WARNING: hub device token expires at ${iso} (in $(( remaining / 3600 ))h). Rotate it before then."
+    printf '::warning::hub device token expires at %s\n' "$iso"
+  fi
+  return 0
+}
+
 # A device token is recognisable without doing any crypto: the hub mints them
 # with a distinctive prefix precisely so a caller can route on sight. Checking
 # it here turns "the wrong credential was shipped to a container" into a clear
@@ -244,6 +282,7 @@ squad_hub_preflight() {
       "A device token is minted FOR a device and can be a device and nothing else." \
       "Mint one with: squad-hub device-token --hub <url> --token <your own token> --prefix aca-"
   fi
+  squad_hub_check_token_expiry
   if ! command -v squad-hub >/dev/null 2>&1; then
     squad_hub_abort "squad-hub is not installed in this image, so the session cannot be supervised."
   fi
