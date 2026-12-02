@@ -8973,6 +8973,32 @@ if ($kvRetry.Success) {
     Add-Fail "the first key vault secret write does not retry; a fresh role assignment needs a moment and this would 403 on a timing race"
 }
 
+# Hub token advance-expiry warning (issue #174)
+Write-Section "Hub token expiry warning (#174)"
+. (Join-Path $RepoRoot "scripts\lib\hub-token-expiry.ps1")
+$hubNow = [datetime]::new(2026, 12, 20, 0, 0, 0, [System.DateTimeKind]::Utc)
+$hubCases = @(
+    @{ Name = "expiry 10 days out is inside the window and turns red"; Expires = "2026-12-30T00:00:00Z"; Want = "failed" },
+    @{ Name = "expiry exactly at the window edge (14 days) turns red"; Expires = "2027-01-03T00:00:00Z"; Want = "failed" },
+    @{ Name = "expiry 15 days out is outside the window and stays green"; Expires = "2027-01-04T00:00:00Z"; Want = "ok" },
+    @{ Name = "the real 2027-01-01T20:59:00Z expiry, 12 days out, is red"; Expires = "2027-01-01T20:59:00Z"; Want = "failed" },
+    @{ Name = "an already-expired token is red"; Expires = "2026-12-01T00:00:00Z"; Want = "failed" },
+    @{ Name = "an unreadable expiry is unknown, never ok"; Expires = "not-a-date"; Want = "unknown" }
+)
+foreach ($hubCase in $hubCases) {
+    $hubResult = Get-HubTokenExpiryStatus -ExpiresAt $hubCase.Expires -Now $hubNow
+    if ($hubResult.Status -eq $hubCase.Want) { Add-Pass "Hub token expiry: $($hubCase.Name)" }
+    else { Add-Fail "Hub token expiry: $($hubCase.Name) (got $($hubResult.Status), wanted $($hubCase.Want))" }
+}
+$hubUnset = Get-HubTokenExpiryStatus -Now ([datetime]::new(2027, 6, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+if ($hubUnset.Status -eq "unknown" -and $hubUnset.Detail -match '--hub-token-expires-at') { Add-Pass "Hub token expiry: no recorded expiry is unknown with the configure command, never a built-in date that turns red for every deployment" } else { Add-Fail "Hub token expiry: no recorded expiry was $($hubUnset.Status) ($($hubUnset.Detail))" }
+$hubWide = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "30" -Now $hubNow
+if ($hubWide.Status -eq "failed") { Add-Pass "Hub token expiry: a wider configured window turns the same expiry red" } else { Add-Fail "Hub token expiry: WarnDays=30 did not widen the window" }
+$hubBadDays = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "abc" -Now $hubNow
+if ($hubBadDays.Status -eq "unknown") { Add-Pass "Hub token expiry: a bad window value is unknown" } else { Add-Fail "Hub token expiry: a bad window value was $($hubBadDays.Status)" }
+$hubLibText = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "scripts\lib\hub-token-expiry.ps1")
+if ($hubLibText -notmatch 'SQUAD_HUB_TOKEN\b(?!_)') { Add-Pass "Hub token expiry: the library never references the token variable" } else { Add-Fail "Hub token expiry: the library references SQUAD_HUB_TOKEN" }
+
 
 Write-Host ("  Passed: {0}" -f $script:Passes.Count) -ForegroundColor Green
 Write-Host ("  Failed: {0}" -f $script:Failures.Count) -ForegroundColor ($(if ($script:Failures.Count -gt 0) { 'Red' } else { 'Green' }))

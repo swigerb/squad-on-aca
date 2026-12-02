@@ -161,6 +161,9 @@ function Get-PortableCapture {
              observable -- the "Exception: <file>:<line>" header, the message
              text, and the exit code -- are kept.
          10. CRLF is folded to LF.
+         11. <DAYS>    the wall-clock "N day(s) left" count in doctor's Hub
+                       token expiry row (the expiry itself is pinned by
+                       Invoke-CaptureSet).
 
         Nothing else is touched. Exit codes, every recorded az/gh/squad argv,
         and all message text -- including the `az containerapp job stop` stdout
@@ -187,6 +190,9 @@ function Get-PortableCapture {
     # Short (8.3) temp paths, e.g. C:\Users\RUNNER~1\AppData\Local\Temp.
     $t = [regex]::Replace($t, '[A-Za-z]:\\Users\\[^\\\r\n]+\\AppData\\Local\\Temp', '<TMP>', 'IgnoreCase')
     $t = [regex]::Replace($t, '[A-Za-z]:\\Users\\[^\\\r\n]+', '<HOME>', 'IgnoreCase')
+
+    # `doctor` counts the days left on the Hub device token from the wall clock.
+    $t = [regex]::Replace($t, '\(\d+ day\(s\) left', '(<DAYS> day(s) left')
 
     # Git object ids from the stub repository's throwaway commits.
     $t = [regex]::Replace($t, '\b[0-9a-f]{40}\b', '<SHA>')
@@ -217,6 +223,13 @@ function Invoke-CaptureSet {
     Get-ChildItem -Path $OutDir -File | Remove-Item -Force
     $cli = Join-Path $ScriptsRoot "squad-aca.ps1"
     if (-not (Test-Path $cli)) { throw "squad-aca.ps1 not found under $ScriptsRoot" }
+
+    # Pin the Hub token expiry far in the future so doctor's row never flips
+    # to "failed" as the real clock approaches the production default.
+    $priorHubExpiry = $env:SQUAD_HUB_TOKEN_EXPIRES_AT
+    $priorHubWarn = $env:SQUAD_HUB_TOKEN_WARN_DAYS
+    $env:SQUAD_HUB_TOKEN_EXPIRES_AT = "2999-01-01T00:00:00Z"
+    $env:SQUAD_HUB_TOKEN_WARN_DAYS = $null
 
     $shared = New-SquadCliStubEnvironment
     try {
@@ -284,6 +297,8 @@ function Invoke-CaptureSet {
             if ($fresh) { Remove-SquadCliStubEnvironment -Stub $fresh }
         }
     } finally {
+        $env:SQUAD_HUB_TOKEN_EXPIRES_AT = $priorHubExpiry
+        $env:SQUAD_HUB_TOKEN_WARN_DAYS = $priorHubWarn
         Remove-SquadCliStubEnvironment -Stub $shared
     }
 }
