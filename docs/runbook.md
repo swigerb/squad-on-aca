@@ -232,6 +232,8 @@ The `watch` and `loop` modes run continuously and spawn their own Copilot CLI in
 
 This prevents watch/loop from inheriting the upstream Squad behavior of injecting `--yolo` whenever `.mcp.json` exists.
 
+The direct `prompt`, `new-project` and `smoke` sessions get the same flag from `worker/entrypoint.sh` through the same digest check. The session log shows `Workspace .mcp.json matches this session's harden-time digest: the direct Copilot launches ... load it with --additional-mcp-config` when it is passed, or `No workspace .mcp.json` when there is none. A `.mcp.json` that changed after hardening ends the session with exit 78 and the reason `.mcp.json has changed since this session was hardened`.
+
 ### Policy gap: multi-word deny rules
 
 By default the watch/loop wrapper runs in **PARITY** mode: it uses the same effective deny-rule subset that the previous `squad --copilot-flags` path could deliver. Single-word deny rules such as `shell(sudo)`, `shell(az)`, `shell(curl)`, and `shell(wget)` are enforced. Multi-word deny rules are announced in the log as not enforced on this path; that includes `shell(git config)`, `shell(gh auth)`, `shell(gh secret)`, `shell(gh variable)`, `shell(gh api)`, `shell(gh repo delete)`, `shell(gh release delete)`, `shell(git push)`, and `shell(gh pr)`.

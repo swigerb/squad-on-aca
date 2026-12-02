@@ -563,6 +563,29 @@ SQUAD_COPILOT_FLAG_STRING="$SQUAD_POLICY_SQUAD_FLAGS"
 # the policy file it reads is already under the governance lock.
 squad_policy_resolve_model "$REPO_DIR"
 
+# --- the workspace squad_state MCP server (issue #172) ------------------------
+# Copilot does not auto-load a workspace `.mcp.json` from a folder it does not
+# trust, and the cloned workspace is deliberately NOT added to `trustedFolders`
+# (that would let any repository content register MCP servers and commands).
+# The direct smoke / prompt / new-project launches below therefore pass that
+# one file explicitly, the same way worker/squad-agent does for watch/loop:
+# through squad_policy_mcp_config_gate, so it is loaded only if it still
+# matches the digest recorded at squad_policy_harden. A mismatch, a missing
+# baseline or a tampered tripwire refuses the session (78) before any agent
+# starts. No .mcp.json at all is not an error: there is just nothing to load.
+# Nothing between squad_policy_harden and these launches runs agent code, so
+# checking once here, before COPILOT_ARGV is used, is equivalent to the
+# spawn-time check squad-agent does.
+if ! SQUAD_MCP_GATE_RESULT="$(squad_policy_mcp_config_gate "$REPO_DIR")"; then
+  squad_policy_abort "$SQUAD_MCP_GATE_RESULT"
+fi
+if [[ "$SQUAD_MCP_GATE_RESULT" == "load" ]]; then
+  COPILOT_ARGV+=(--additional-mcp-config "@${REPO_DIR}/.mcp.json")
+  log "Workspace .mcp.json matches this session's harden-time digest: the direct Copilot launches (smoke, prompt, new-project) load it with --additional-mcp-config so the squad_state MCP server is available."
+else
+  log "No workspace .mcp.json: the direct Copilot launches (smoke, prompt, new-project) will not load a squad_state MCP server."
+fi
+
 # --- watch/loop agent-cmd wrapper policy (issue #112) ------------------------
 # `squad watch` and `squad loop` own their own loop and spawn Copilot
 # themselves through Squad's `buildAdditionalMcpConfigArgs()`, which prepends
