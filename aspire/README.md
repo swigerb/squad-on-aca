@@ -128,7 +128,7 @@ The AppHost is a plain `Microsoft.NET.Sdk` project (the `Aspire.AppHost.Sdk` is
 obsolete in Aspire 17, diagnostic `ASPIRE012`) and pins:
 
 - `Aspire.Hosting.AppHost` `17.0.0`
-- the standalone dashboard image `mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5`
+- the standalone dashboard image `mcr.microsoft.com/aspire/dashboard:17.0.0`
   (`Squad:AspireDashboardTag`), the same tag `scripts/deploy.ps1` deploys.
 
 The Microsoft **Agent Framework** package `Microsoft.Agents.AI` is pinned at an

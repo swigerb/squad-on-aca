@@ -36,12 +36,15 @@ var builder = DistributedApplication.CreateBuilder(args);
 // ---------------------------------------------------------------------------
 var config = builder.Configuration;
 string workerImage = config["Squad:WorkerImage"] ?? "squad-worker:latest";
-// The standalone dashboard image tag is pinned (MCR dotnet/aspire-dashboard
-// 13.6.5, index digest sha256:e2b7cf9a4ead932de46c6fa2a289c7d6159cfcf06a51aa65f38253a8fae75407
+// The standalone dashboard image tag is pinned (MCR aspire/dashboard 17.0.0,
+// index digest sha256:69b9b095610997cc2b5a3c265acd5c9f8d6b6b5040ef8cfdccc8a66efff0252d
 // when it was chosen) and MUST equal the tag scripts/deploy.ps1 deploys;
-// scripts/validate.ps1 asserts the two and appsettings.json agree. The
-// dashboard image is versioned independently of the Aspire.Hosting packages.
-string dashboardTag = config["Squad:AspireDashboardTag"] ?? "13.6.5";
+// scripts/validate.ps1 asserts the two and appsettings.json agree and that the
+// tag's major version matches Aspire.Hosting.AppHost. Aspire 17 moved the image
+// to mcr.microsoft.com/aspire/dashboard; the legacy dotnet/aspire-dashboard
+// repository, including its :latest tag, stays on the 13.x servicing line.
+const string dashboardImage = "mcr.microsoft.com/aspire/dashboard";
+string dashboardTag = config["Squad:AspireDashboardTag"] ?? "17.0.0";
 string githubRepository = config["Squad:GitHubRepository"] ?? "<github-owner>/<repo>";
 string githubRef = config["Squad:GitHubRef"] ?? "main";
 
@@ -54,7 +57,7 @@ string otlpApiKey = config["Squad:OtlpApiKey"] ?? NewHexToken();
 // Standalone Aspire Dashboard = the default OTLP sink for Squad on ACA.
 // ---------------------------------------------------------------------------
 var dashboard = builder
-    .AddContainer("aspire-dashboard", "mcr.microsoft.com/dotnet/aspire-dashboard", dashboardTag)
+    .AddContainer("aspire-dashboard", dashboardImage, dashboardTag)
     .WithHttpEndpoint(targetPort: 18888, name: "ui")
     .WithHttpEndpoint(targetPort: 18889, name: "otlp-grpc")
     .WithHttpEndpoint(targetPort: 18890, name: "otlp-http")

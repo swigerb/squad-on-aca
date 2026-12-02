@@ -585,12 +585,36 @@ if (-not (Test-Path $aspireDir)) {
     $deployPs1 = Join-Path $RepoRoot "scripts\deploy.ps1"
     if ((Test-Path $appHostCs) -and ((Get-Content -LiteralPath $appHostCs -Raw) -match 'config\["Squad:AspireDashboardTag"\]\s*\?\?\s*"([^"]+)"')) { $dashTags["AppHost.cs"] = $Matches[1] }
     if (Test-Path $appSettings) { $dashTags["appsettings.json"] = [string]((Get-Content -LiteralPath $appSettings -Raw | ConvertFrom-Json).Squad.AspireDashboardTag) }
-    if ((Test-Path $deployPs1) -and ((Get-Content -LiteralPath $deployPs1 -Raw) -match 'mcr\.microsoft\.com/dotnet/aspire-dashboard:([A-Za-z0-9._-]+)')) { $dashTags["deploy.ps1"] = $Matches[1] }
+    if ((Test-Path $deployPs1) -and ((Get-Content -LiteralPath $deployPs1 -Raw) -match 'mcr\.microsoft\.com/aspire/dashboard:([A-Za-z0-9._-]+)')) { $dashTags["deploy.ps1"] = $Matches[1] }
     $distinctTags = @($dashTags.Values | Select-Object -Unique)
     if ($dashTags.Count -eq 3 -and $distinctTags.Count -eq 1 -and $distinctTags[0] -match '^\d+\.\d+\.\d+$') {
         Add-Pass "The Aspire Dashboard image tag is pinned and identical in AppHost.cs, appsettings.json and deploy.ps1 ($($distinctTags[0]))"
     } else {
         Add-Fail "Aspire Dashboard tag must be one exact x.y.z in AppHost.cs, appsettings.json and deploy.ps1; found: $(($dashTags.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')"
+    }
+
+    # Aspire 17 moved the dashboard image to mcr.microsoft.com/aspire/dashboard.
+    # The legacy dotnet/aspire-dashboard repository (its :latest included) stays
+    # on the 13.x servicing line, so a version check against it silently reports
+    # 13.x as current. Both deployers must use the new repository.
+    $legacyDashRefs = @(@($appHostCs, $deployPs1) | Where-Object { (Test-Path $_) -and ((Get-Content -LiteralPath $_ -Raw) -match 'mcr\.microsoft\.com/dotnet/aspire-dashboard') } | ForEach-Object { Split-Path $_ -Leaf })
+    $appHostUsesNewRepo = (Test-Path $appHostCs) -and ((Get-Content -LiteralPath $appHostCs -Raw) -match '"mcr\.microsoft\.com/aspire/dashboard"')
+    if ($legacyDashRefs.Count -eq 0 -and $appHostUsesNewRepo -and $dashTags.ContainsKey("deploy.ps1")) {
+        Add-Pass "AppHost.cs and deploy.ps1 use mcr.microsoft.com/aspire/dashboard, not the legacy 13.x-only dotnet/aspire-dashboard repository"
+    } else {
+        Add-Fail "The Aspire Dashboard image must come from mcr.microsoft.com/aspire/dashboard in AppHost.cs and deploy.ps1; legacy dotnet/aspire-dashboard referenced in: $($legacyDashRefs -join ', ')"
+    }
+
+    # The dashboard ships in lockstep with the Aspire hosting packages, so its
+    # major version must match Aspire.Hosting.AppHost. A 13.x dashboard next to a
+    # 17.x AppHost went unnoticed once; this makes that drift a failure.
+    $appHostCsproj = Join-Path $aspireDir "Squad.Aca.AppHost\Squad.Aca.AppHost.csproj"
+    $hostingVersion = if ((Test-Path $appHostCsproj) -and ((Get-Content -LiteralPath $appHostCsproj -Raw) -match '<PackageReference\s+Include="Aspire\.Hosting\.AppHost"\s+Version="(\d+)\.[^"]*"')) { $Matches[1] } else { $null }
+    $dashMajor = if ($distinctTags.Count -eq 1 -and $distinctTags[0] -match '^(\d+)\.') { $Matches[1] } else { $null }
+    if ($hostingVersion -and $dashMajor -and $hostingVersion -eq $dashMajor) {
+        Add-Pass "Aspire Dashboard image major version ($dashMajor) matches Aspire.Hosting.AppHost ($hostingVersion.x)"
+    } else {
+        Add-Fail "Aspire Dashboard image major version ($dashMajor) must match Aspire.Hosting.AppHost major version ($hostingVersion); bump the dashboard tag with the hosting package"
     }
 
     # .NET build AND test run whenever a dotnet SDK is present -- NOT behind
