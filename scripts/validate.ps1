@@ -642,7 +642,9 @@ if (-not (Test-Path $aspireDir)) {
 
             if ($buildExit -eq 0) {
                 Write-Host "  Running dotnet test..."
-                & $dotnet.Source test "Squad.Aca.sln" -nologo --no-build --verbosity quiet
+                # aspire/global.json opts into Microsoft.Testing.Platform mode
+                # (xunit.v3), which takes the solution through --solution.
+                & $dotnet.Source test --solution "Squad.Aca.sln" --no-build --verbosity quiet
                 if ($LASTEXITCODE -eq 0) { Add-Pass "dotnet test succeeded" }
                 else { Add-Fail "dotnet test failed (exit $LASTEXITCODE)" }
             } else {

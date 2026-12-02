@@ -24,7 +24,7 @@ This project is the Azure Container Apps counterpart to the AKS pattern in `tami
 | Prometheus metrics | Aspire/OpenTelemetry dashboard and Log Analytics | ACA-native replacement |
 | Kubernetes pod-aware mode | `SQUAD_DEPLOYMENT_MODE=squad-per-pod`, `SQUAD_POD_ID=<session>` | Included |
 | SubSquads | `SQUAD_TEAM` passed per session/watch execution | Included |
-| GitHub remote session access | Copilot CLI `--remote` default | Included |
+| GitHub remote session access | Copilot CLI `--sync-session=on` default: read-only session history sync. Incoming `/remote` control has no startup flag since Copilot CLI 1.0.103, so headless sessions cannot opt in | Partial |
 
 ## Important differences
 

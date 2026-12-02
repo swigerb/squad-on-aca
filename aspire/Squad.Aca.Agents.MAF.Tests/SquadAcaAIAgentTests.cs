@@ -55,7 +55,7 @@ public class SquadAcaAIAgentTests
 
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
-        AgentResponse response = await agent.RunAsync("ship the thing");
+        AgentResponse response = await agent.RunAsync("ship the thing", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("sandbox", Prop(response, "squad.route"));
         Assert.Equal(Fixtures.SandboxHandle, Prop(response, "squad.handle"));
@@ -83,7 +83,7 @@ public class SquadAcaAIAgentTests
 
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
 
-        AgentResponse response = await agent.RunAsync("fix the flaky test");
+        AgentResponse response = await agent.RunAsync("fix the flaky test", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("aca-job", Prop(response, "squad.route"));
         Assert.Equal("Succeeded", Prop(response, "squad.status"));
@@ -116,7 +116,8 @@ public class SquadAcaAIAgentTests
                 SessionName = "named",
                 OutputBranch = "squad/named",
                 SubSquad = "backend",
-            });
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
 
         SquadSessionRequest request = Assert.Single(squad.DispatchRequests);
         Assert.Equal("octo/other", request.Repository);
@@ -139,7 +140,8 @@ public class SquadAcaAIAgentTests
         [
             new ChatMessage(ChatRole.System, "stay on the branch"),
             new ChatMessage(ChatRole.User, "fix the flaky test"),
-        ]);
+        ],
+        cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("stay on the branch\nfix the flaky test", squad.DispatchRequests[0].Prompt);
     }
@@ -163,7 +165,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
         SquadRouteFailedClosedException error =
-            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunAsync("ship it"));
+            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunAsync("ship it", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("sandbox-class-not-approved", error.Reason);
         Assert.Equal("gpu-unrestricted", error.SandboxClass);
@@ -188,7 +190,7 @@ public class SquadAcaAIAgentTests
         SquadRouteFailedClosedException error = await Assert.ThrowsAsync<SquadRouteFailedClosedException>(
             async () =>
             {
-                await foreach (AgentResponseUpdate _ in agent.RunStreamingAsync("ship it"))
+                await foreach (AgentResponseUpdate _ in agent.RunStreamingAsync("ship it", cancellationToken: TestContext.Current.CancellationToken))
                 {
                 }
             });
@@ -206,7 +208,7 @@ public class SquadAcaAIAgentTests
 
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
 
-        await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunAsync("ship it"));
+        await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunAsync("ship it", cancellationToken: TestContext.Current.CancellationToken));
 
         // Nothing was started, so nothing may be stopped and nothing may be polled.
         Assert.Empty(squad.StopCalls);
@@ -224,7 +226,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
         SquadDispatchFailedException error =
-            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunAsync("ship it"));
+            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunAsync("ship it", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(2, error.ExitCode);
     }
 
@@ -369,7 +371,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(90), inner);
 
         SquadAgentRunTimeoutException error =
-            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal(Fixtures.JobHandle, error.Handle.Value);
         Assert.Equal("fixedjson", error.SessionName);
@@ -391,7 +393,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(5), inner);
 
         SquadAgentRunTimeoutException error =
-            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         FakeSquadAgent.StopCall stop = Assert.Single(squad.StopCalls);
         Assert.Equal(Fixtures.JobHandle, stop.Handle);
@@ -417,7 +419,7 @@ public class SquadAcaAIAgentTests
             inner);
 
         SquadAgentRunTimeoutException error =
-            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Empty(squad.StopCalls);
         Assert.False(error.SessionCancelled);
@@ -437,7 +439,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(5), inner);
 
         SquadAgentRunTimeoutException error =
-            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.False(error.SessionCancelled);
         Assert.Contains("may still be running", error.Message, StringComparison.Ordinal);
@@ -456,9 +458,7 @@ public class SquadAcaAIAgentTests
             o => o.RunTimeout = TimeSpan.FromHours(10), inner);
 
         SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
-            () => agent.RunAsync(
-                "long job",
-                options: new SquadAcaAgentRunOptions { RunTimeout = TimeSpan.FromMinutes(2) }));
+            () => agent.RunAsync("long job", options: new SquadAcaAgentRunOptions { RunTimeout = TimeSpan.FromMinutes(2) }, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.True(error.Elapsed < TimeSpan.FromMinutes(3));
         Assert.True(clock.Delays.Sum(d => d.Ticks) <= TimeSpan.FromMinutes(2).Ticks);
@@ -485,7 +485,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(10), inner);
 
         SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
-            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+            () => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
 
         Assert.Equal(TimeSpan.FromMinutes(10), error.Elapsed);
         Assert.Equal(Fixtures.JobHandle, error.Handle.Value);
@@ -507,10 +507,10 @@ public class SquadAcaAIAgentTests
 
         await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(async () =>
         {
-            await foreach (AgentResponseUpdate _ in agent.RunStreamingAsync("long job"))
+            await foreach (AgentResponseUpdate _ in agent.RunStreamingAsync("long job", cancellationToken: TestContext.Current.CancellationToken))
             {
             }
-        }).WaitAsync(HangGuard);
+        }).WaitAsync(HangGuard, TestContext.Current.CancellationToken);
 
         Assert.Single(squad.StopCalls);
         Assert.Equal(1, squad.StalledReadsSettled);
@@ -529,7 +529,7 @@ public class SquadAcaAIAgentTests
             inner);
 
         SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
-            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+            () => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
 
         Assert.Empty(squad.StopCalls);
         Assert.False(error.SessionCancelled);
@@ -554,7 +554,7 @@ public class SquadAcaAIAgentTests
         };
 
         Exception error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => agent.RunAsync("long job", cancellationToken: cts.Token).WaitAsync(HangGuard));
+            () => agent.RunAsync("long job", cancellationToken: cts.Token).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
 
         Assert.IsNotType<SquadAgentRunTimeoutException>(error);
         FakeSquadAgent.StopCall stop = Assert.Single(squad.StopCalls);
@@ -570,7 +570,7 @@ public class SquadAcaAIAgentTests
             o => o.RunTimeout = TimeSpan.FromDays(60), inner);
 
         SquadAgentRunTimeoutException error = await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(
-            () => agent.RunAsync("long job").WaitAsync(HangGuard));
+            () => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
 
         Assert.Equal(TimeSpan.FromDays(60), error.Elapsed);
         Assert.All(clock.Delays, d => Assert.True(d <= FakePollingClock.TaskDelayMaximum, $"wait {d} exceeds Task.Delay's limit"));
@@ -594,7 +594,7 @@ public class SquadAcaAIAgentTests
 
         (SquadAcaAIAgent agent, _, FakePollingClock clock) = Build(o => o.RunTimeout = TimeSpan.FromHours(1), inner);
 
-        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal(TimeSpan.FromSeconds(5), clock.Delays[0]);
         Assert.Equal(TimeSpan.FromSeconds(7.5), clock.Delays[1]);
@@ -633,7 +633,7 @@ public class SquadAcaAIAgentTests
             },
             inner);
 
-        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(3)], clock.Delays);
     }
@@ -655,7 +655,7 @@ public class SquadAcaAIAgentTests
             }
         };
 
-        await agent.RunAsync("fix it");
+        await agent.RunAsync("fix it", cancellationToken: TestContext.Current.CancellationToken);
 
         // A session dispatched a millisecond ago is never terminal, so reading
         // immediately spends a control-plane call to learn nothing.
@@ -682,7 +682,7 @@ public class SquadAcaAIAgentTests
             },
             inner);
 
-        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         // 5 + 5 + 2 and then the deadline check ends it. Without that check the
         // clamp hands back a non-positive wait forever, which FakePollingClock
@@ -701,7 +701,7 @@ public class SquadAcaAIAgentTests
         inner.Enqueue(Fixtures.Status(state), Fixtures.Status("Succeeded", exitCode: 0));
 
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
-        AgentResponse response = await agent.RunAsync("fix it");
+        AgentResponse response = await agent.RunAsync("fix it", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("Succeeded", Prop(response, "squad.status"));
         Assert.Equal(2, squad.StatusReads.Count);
@@ -718,7 +718,7 @@ public class SquadAcaAIAgentTests
         inner.Enqueue(Fixtures.Status(state));
 
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
-        AgentResponse response = await agent.RunAsync("fix it");
+        AgentResponse response = await agent.RunAsync("fix it", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(state, Prop(response, "squad.status"));
         Assert.Single(squad.StatusReads);
@@ -735,9 +735,7 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, FakeSquadAgent squad, FakePollingClock clock) = Build(inner: inner);
 
-        AgentResponse response = await agent.RunAsync(
-            "long job",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentResponse response = await agent.RunAsync("long job", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(squad.StatusReads);
         Assert.Empty(clock.Delays);
@@ -754,9 +752,7 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
 
-        AgentResponse response = await agent.RunAsync(
-            "long job",
-            options: new AgentRunOptions { AllowBackgroundResponses = true });
+        AgentResponse response = await agent.RunAsync("long job", options: new AgentRunOptions { AllowBackgroundResponses = true }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(squad.StatusReads);
         Assert.NotNull(SquadBackgroundResponse.GetContinuationToken(response));
@@ -769,7 +765,7 @@ public class SquadAcaAIAgentTests
         inner.Enqueue(Fixtures.Status("Succeeded", exitCode: 0));
 
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
-        AgentResponse response = await agent.RunAsync("long job");
+        AgentResponse response = await agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(squad.StatusReads);
         Assert.Null(SquadBackgroundResponse.GetContinuationToken(response));
@@ -790,7 +786,8 @@ public class SquadAcaAIAgentTests
             {
                 AllowBackgroundResponses = true,
                 LongRunMode = SquadLongRunMode.RunToCompletion,
-            });
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(squad.StatusReads);
         Assert.Null(SquadBackgroundResponse.GetContinuationToken(response));
@@ -803,7 +800,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(
             o => o.DefaultLongRunMode = SquadLongRunMode.DispatchOnly, inner);
 
-        AgentResponse response = await agent.RunAsync("long job");
+        AgentResponse response = await agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(squad.StatusReads);
         Assert.NotNull(SquadBackgroundResponse.GetContinuationToken(response));
@@ -815,16 +812,14 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, FakeSquadAgent squad, FakePollingClock clock) = Build(inner: inner);
 
-        AgentResponse dispatched = await agent.RunAsync(
-            "long job",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentResponse dispatched = await agent.RunAsync("long job", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken);
 
         inner.Enqueue(Fixtures.Status("Running"));
         var poll = new AgentRunOptions();
         SquadBackgroundResponse.WithContinuationToken(
             poll, SquadBackgroundResponse.GetContinuationToken(dispatched));
 
-        AgentResponse polled = await agent.RunAsync("ignored", options: poll);
+        AgentResponse polled = await agent.RunAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(squad.StatusReads);
         Assert.Empty(clock.Delays);
@@ -841,16 +836,14 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
-        AgentResponse dispatched = await agent.RunAsync(
-            "long job",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentResponse dispatched = await agent.RunAsync("long job", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken);
 
         inner.Enqueue(Fixtures.Status("Succeeded", exitCode: 0));
         var poll = new AgentRunOptions();
         SquadBackgroundResponse.WithContinuationToken(
             poll, SquadBackgroundResponse.GetContinuationToken(dispatched));
 
-        AgentResponse polled = await agent.RunAsync("ignored", options: poll);
+        AgentResponse polled = await agent.RunAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("True", Prop(polled, "squad.terminal"));
         Assert.Null(SquadBackgroundResponse.GetContinuationToken(polled));
@@ -863,9 +856,7 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
 
-        AgentResponse dispatched = await agent.RunAsync(
-            "long job",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentResponse dispatched = await agent.RunAsync("long job", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken);
 
         inner.Enqueue(Fixtures.Status("Running"));
         var poll = new AgentRunOptions();
@@ -873,7 +864,7 @@ public class SquadAcaAIAgentTests
             poll, SquadBackgroundResponse.GetContinuationToken(dispatched));
 
         List<AgentResponseUpdate> updates = [];
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("ignored", options: poll))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken))
         {
             updates.Add(update);
         }
@@ -900,7 +891,7 @@ public class SquadAcaAIAgentTests
                 """{"schema":"someone-else@1","handle":"theirhandle","sessionName":"theirs"}"""u8.ToArray()));
 
         SquadContractException error = await Assert.ThrowsAsync<SquadContractException>(
-            () => agent.RunAsync("ignored", options: poll));
+            () => agent.RunAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Contains("squad-aca/continuation@1", error.Message, StringComparison.Ordinal);
         Assert.Contains("someone-else@1", error.Message, StringComparison.Ordinal);
@@ -917,7 +908,7 @@ public class SquadAcaAIAgentTests
         SquadBackgroundResponse.WithContinuationToken(
             poll, ResponseContinuationToken.FromBytes("not json at all"u8.ToArray()));
 
-        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunAsync("ignored", options: poll));
+        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(squad.StatusReads);
     }
 
@@ -933,7 +924,7 @@ public class SquadAcaAIAgentTests
             ResponseContinuationToken.FromBytes(
                 "{\"schema\":\"squad-aca/continuation@1\",\"handle\":\"\"}"u8.ToArray()));
 
-        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunAsync("ignored", options: poll));
+        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunAsync("ignored", options: poll, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(squad.StatusReads);
     }
 
@@ -953,7 +944,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
         List<string> texts = [];
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it"))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it", cancellationToken: TestContext.Current.CancellationToken))
         {
             texts.Add(update.Text);
         }
@@ -982,7 +973,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
         List<string> texts = [];
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it"))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it", cancellationToken: TestContext.Current.CancellationToken))
         {
             texts.Add(update.Text);
         }
@@ -999,9 +990,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build(inner: inner);
 
         List<AgentResponseUpdate> updates = [];
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync(
-            "fix it",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken))
         {
             updates.Add(update);
         }
@@ -1028,7 +1017,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
         List<AgentResponseUpdate> updates = [];
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it"))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it", cancellationToken: TestContext.Current.CancellationToken))
         {
             updates.Add(update);
         }
@@ -1050,7 +1039,7 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         var agent = new SquadAcaAIAgent(inner, new SquadAcaAgentOptions { PollingClock = new FakePollingClock() });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("fix it"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => agent.RunAsync("fix it", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(inner.DispatchRequests);
     }
 
@@ -1059,7 +1048,7 @@ public class SquadAcaAIAgentTests
     {
         (SquadAcaAIAgent agent, FakeSquadAgent squad, _) = Build();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => agent.RunAsync("   "));
+        await Assert.ThrowsAsync<ArgumentException>(() => agent.RunAsync("   ", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(squad.DispatchRequests);
     }
 
@@ -1096,18 +1085,15 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
-        AgentSession session = await agent.CreateSessionAsync();
-        await agent.RunAsync(
-            "long job",
-            session,
-            new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentSession session = await agent.CreateSessionAsync(TestContext.Current.CancellationToken);
+        await agent.RunAsync("long job", session, new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, TestContext.Current.CancellationToken);
 
         var typed = Assert.IsType<SquadAcaAgentSession>(session);
         Assert.Equal(Fixtures.JobHandle, typed.LastHandle?.Value);
         Assert.Equal("fixedjson", typed.LastSessionName);
 
-        System.Text.Json.JsonElement serialized = await agent.SerializeSessionAsync(session);
-        var restored = Assert.IsType<SquadAcaAgentSession>(await agent.DeserializeSessionAsync(serialized));
+        System.Text.Json.JsonElement serialized = await agent.SerializeSessionAsync(session, cancellationToken: TestContext.Current.CancellationToken);
+        var restored = Assert.IsType<SquadAcaAgentSession>(await agent.DeserializeSessionAsync(serialized, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(Fixtures.JobHandle, restored.LastHandle?.Value);
         Assert.Equal("fixedjson", restored.LastSessionName);
     }
@@ -1184,7 +1170,7 @@ public class SquadAcaAIAgentTests
                 exitCode: 0));
 
             (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
-            AgentResponse response = await agent.RunAsync("fix it");
+            AgentResponse response = await agent.RunAsync("fix it", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.DoesNotContain(secret, response.Text, StringComparison.Ordinal);
             foreach (KeyValuePair<string, object?> entry in response.AdditionalProperties!)
@@ -1205,7 +1191,7 @@ public class SquadAcaAIAgentTests
 
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
-        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it"))
+        await foreach (AgentResponseUpdate update in agent.RunStreamingAsync("fix it", cancellationToken: TestContext.Current.CancellationToken))
         {
             Assert.DoesNotContain(secret, update.Text, StringComparison.Ordinal);
         }
@@ -1224,7 +1210,7 @@ public class SquadAcaAIAgentTests
         (SquadAcaAIAgent agent, _, _) = Build(o => o.RunTimeout = TimeSpan.FromMinutes(2), inner);
 
         SquadAgentRunTimeoutException error =
-            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+            await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(secret, error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, error.LastStatus ?? string.Empty, StringComparison.Ordinal);
@@ -1250,7 +1236,7 @@ public class SquadAcaAIAgentTests
             },
             inner);
 
-        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job"));
+        await Assert.ThrowsAsync<SquadAgentRunTimeoutException>(() => agent.RunAsync("long job", cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.NotEmpty(lines);
         Assert.All(lines, line => Assert.DoesNotContain(secret, line, StringComparison.Ordinal));
@@ -1263,9 +1249,7 @@ public class SquadAcaAIAgentTests
         var inner = new FakeSquadAgent { DispatchResult = Fixtures.AcaJobDispatch() };
         (SquadAcaAIAgent agent, _, _) = Build(inner: inner);
 
-        AgentResponse response = await agent.RunAsync(
-            $"a prompt mentioning {FakeCredentials.GitHubClassic}",
-            options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly });
+        AgentResponse response = await agent.RunAsync($"a prompt mentioning {FakeCredentials.GitHubClassic}", options: new SquadAcaAgentRunOptions { LongRunMode = SquadLongRunMode.DispatchOnly }, cancellationToken: TestContext.Current.CancellationToken);
 
         ResponseContinuationToken token = SquadBackgroundResponse.GetContinuationToken(response)!;
         string payload = System.Text.Encoding.UTF8.GetString(token.ToBytes().Span);

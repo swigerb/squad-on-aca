@@ -19,7 +19,7 @@ public sealed class AcaSquadAgentTests
         var invoker = new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(CliPayloads.AcaJobRun));
         var agent = new AcaSquadAgent(invoker);
 
-        SquadSessionResult result = await agent.RunSessionAsync(Request());
+        SquadSessionResult result = await agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken);
 
         Assert.True(result.Dispatched);
         Assert.Equal("fixedjson", result.SessionName);
@@ -47,7 +47,7 @@ public sealed class AcaSquadAgentTests
             Ref: "release",
             OutputBranch: "squad/custom",
             PushChanges: false,
-            SubSquad: "docs"));
+            SubSquad: "docs"), TestContext.Current.CancellationToken);
 
         IReadOnlyList<string> argv = invoker.LastArguments;
         Assert.Equal("run", argv[0]);
@@ -69,7 +69,7 @@ public sealed class AcaSquadAgentTests
         var invoker = new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(CliPayloads.SandboxRun));
         var agent = new AcaSquadAgent(invoker);
 
-        SquadSessionResult result = await agent.RunSessionAsync(Request("sbx-session"));
+        SquadSessionResult result = await agent.RunSessionAsync(Request("sbx-session"), TestContext.Current.CancellationToken);
 
         Assert.True(result.Dispatched);
         Assert.Equal(SquadExecutionRoute.Sandbox, result.Route);
@@ -91,7 +91,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(invoker);
 
         SquadRouteFailedClosedException error =
-            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunSessionAsync(Request("blocked-session")));
+            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunSessionAsync(Request("blocked-session"), TestContext.Current.CancellationToken));
 
         Assert.Equal("sandbox-class-not-approved", error.Reason);
         Assert.Equal("gpu-unrestricted", error.SandboxClass);
@@ -108,7 +108,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(invoker);
 
         SquadRouteFailedClosedException error =
-            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunSessionAsync(Request("blocked-session")));
+            await Assert.ThrowsAsync<SquadRouteFailedClosedException>(() => agent.RunSessionAsync(Request("blocked-session"), TestContext.Current.CancellationToken));
 
         Assert.Equal("sandbox-class-not-approved", error.Reason);
     }
@@ -138,7 +138,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(leaseConflict)));
 
         SquadDispatchFailedException error =
-            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("lease-active", error.Message, StringComparison.Ordinal);
     }
@@ -151,7 +151,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok("{ this is not json")));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("unparseable", error.Message, StringComparison.OrdinalIgnoreCase);
     }
@@ -165,7 +165,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok("   ")));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("produced no output", error.Message, StringComparison.Ordinal);
     }
@@ -180,7 +180,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(wrongSchema)));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("squad-aca/run@1", error.Message, StringComparison.Ordinal);
     }
@@ -204,7 +204,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(missingFlag)));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("dispatched", error.Message, StringComparison.Ordinal);
     }
@@ -226,7 +226,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(unknownRoute)));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("quantum-plane", error.Message, StringComparison.Ordinal);
     }
@@ -249,7 +249,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(noPollRef)));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("statusPollRef", error.Message, StringComparison.Ordinal);
     }
@@ -273,7 +273,7 @@ public sealed class AcaSquadAgentTests
             """;
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(blankPollRef)));
 
-        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+        await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -294,7 +294,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(missingStatus)));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Contains("status", error.Message, StringComparison.Ordinal);
     }
@@ -308,7 +308,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Failed(42, stdout: "", stderr: "az: could not reach the control plane")));
 
         SquadDispatchFailedException error =
-            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Equal(42, error.ExitCode);
         Assert.Contains("42", error.Message, StringComparison.Ordinal);
@@ -324,7 +324,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Failed(3, CliPayloads.AcaJobRun, "start failed after lease was written")));
 
         SquadDispatchFailedException error =
-            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.Equal(3, error.ExitCode);
     }
@@ -341,7 +341,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Failed(1, stdout: "", stderr: $"git push failed using {LeakedToken}")));
 
         SquadDispatchFailedException error =
-            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadDispatchFailedException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(LeakedToken, error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(LeakedTokenPrefix, error.Message, StringComparison.Ordinal);
@@ -355,7 +355,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Ok($"{{ broken GITHUB_TOKEN={LeakedToken}")));
 
         SquadContractException error =
-            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request()));
+            await Assert.ThrowsAsync<SquadContractException>(() => agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(LeakedToken, error.Message, StringComparison.Ordinal);
     }
@@ -369,7 +369,7 @@ public sealed class AcaSquadAgentTests
             new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(CliPayloads.AcaJobRun, $"warning: {LeakedToken}")),
             options);
 
-        await agent.RunSessionAsync(Request());
+        await agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(sink);
         Assert.All(sink, line => Assert.DoesNotContain(LeakedToken, line, StringComparison.Ordinal));
@@ -399,7 +399,7 @@ public sealed class AcaSquadAgentTests
 
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(payload)));
 
-        SquadSessionResult result = await agent.RunSessionAsync(Request());
+        SquadSessionResult result = await agent.RunSessionAsync(Request(), TestContext.Current.CancellationToken);
 
         string everything = string.Join(
             "|",
@@ -443,7 +443,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(invoker);
 
         SquadSessionStatus status =
-            await agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"));
+            await agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"), TestContext.Current.CancellationToken);
 
         // Exactly this argv. Any --repo, --sub-squad, manifest path or route flag
         // would mean the CLI resolves routing again, which is the defect.
@@ -465,7 +465,7 @@ public sealed class AcaSquadAgentTests
         var invoker = new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(CliPayloads.AcaJobSessionsEntry));
         var agent = new AcaSquadAgent(invoker);
 
-        SquadSessionStatus status = await agent.GetSessionStatusAsync(new SquadExecutionHandle("fixedjson"));
+        SquadSessionStatus status = await agent.GetSessionStatusAsync(new SquadExecutionHandle("fixedjson"), TestContext.Current.CancellationToken);
 
         Assert.Equal(SquadExecutionMode.AcaJob, status.ExecutionMode);
         Assert.Equal("Succeeded", status.Status);
@@ -486,7 +486,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(empty)));
 
         await Assert.ThrowsAsync<SquadContractException>(
-            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.MISSING")));
+            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.MISSING"), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -496,7 +496,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Failed(7, stdout: CliPayloads.SandboxSessionsEntry, stderr: "boom")));
 
         SquadDispatchFailedException error = await Assert.ThrowsAsync<SquadDispatchFailedException>(
-            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE")));
+            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"), TestContext.Current.CancellationToken));
 
         Assert.Equal(7, error.ExitCode);
         Assert.Contains("7", error.Message, StringComparison.Ordinal);
@@ -509,7 +509,7 @@ public sealed class AcaSquadAgentTests
         var invoker = new FakeSquadCliInvoker(FakeSquadCliInvoker.Ok(""));
         var agent = new AcaSquadAgent(invoker);
 
-        await agent.CancelSessionAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"));
+        await agent.CancelSessionAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"), TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "stop", "sqx1.SANDBOXHANDLE" }, invoker.LastArguments);
         Assert.Single(invoker.Invocations);
@@ -522,7 +522,7 @@ public sealed class AcaSquadAgentTests
             FakeSquadCliInvoker.Failed(9, stderr: "az containerapp job stop failed")));
 
         SquadDispatchFailedException error = await Assert.ThrowsAsync<SquadDispatchFailedException>(
-            () => agent.CancelSessionAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE")));
+            () => agent.CancelSessionAsync(new SquadExecutionHandle("sqx1.SANDBOXHANDLE"), TestContext.Current.CancellationToken));
 
         Assert.Equal(9, error.ExitCode);
         Assert.Contains("az containerapp job stop failed", error.Message, StringComparison.Ordinal);
@@ -535,7 +535,7 @@ public sealed class AcaSquadAgentTests
         var agent = new AcaSquadAgent(invoker);
 
         await Assert.ThrowsAsync<ArgumentException>(
-            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("  ")));
+            () => agent.GetSessionStatusAsync(new SquadExecutionHandle("  "), TestContext.Current.CancellationToken));
 
         Assert.Empty(invoker.Invocations);
     }

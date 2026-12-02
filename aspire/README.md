@@ -42,7 +42,7 @@ aspire/
     SquadAgentOptions.cs
     SquadAgentExceptions.cs
     SecretRedactor.cs
-  Squad.Aca.Agents.Tests/      # xunit, fully offline
+  Squad.Aca.Agents.Tests/      # xunit.v3, fully offline
   Squad.Aca.Agents.MAF/        # net11.0, the ONLY Microsoft.Agents.AI reference
     SquadAcaAIAgent.cs         # AIAgent over ISquadAgent (dispatch, poll, stop)
     SquadAcaAgentOptions.cs    # long-run mode, timeout, backoff, stop budget
@@ -52,7 +52,7 @@ aspire/
     SquadContinuationToken.cs  # squad-aca/continuation@1, schema-checked
     ISquadPollingClock.cs      # the seam that tests a 90-minute timeout in ms
     SquadAcaAgentServiceCollectionExtensions.cs  # AddSquadAcaAgent()
-  Squad.Aca.Agents.MAF.Tests/  # xunit, fully offline
+  Squad.Aca.Agents.MAF.Tests/  # xunit.v3, fully offline
   Squad.Aca.Agents.MAF.Sample/ # runnable MAF host; the live end-to-end evidence
     Program.cs                 # resolves the base AIAgent from DI and calls it
     SampleOptions.cs           # prompt/repo/mode from arguments or environment
@@ -158,8 +158,11 @@ transitive) build errors; `scripts/validate.ps1` also runs
 ```powershell
 cd aspire
 dotnet build .\Squad.Aca.sln
-dotnet test  .\Squad.Aca.sln
+dotnet test --solution .\Squad.Aca.sln
 ```
+
+`aspire/global.json` opts `dotnet test` into Microsoft.Testing.Platform mode for
+the xunit.v3 test projects, so pass the solution with `--solution`.
 
 The tests are fully offline: every one fakes `ISquadCliInvoker`, so none of them
 starts PowerShell, contacts Azure, or opens a socket. `scripts/validate.ps1` runs

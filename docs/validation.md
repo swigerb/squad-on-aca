@@ -314,7 +314,7 @@ Requires the .NET 11 SDK pinned by `aspire/global.json`.
 ```powershell
 cd aspire
 dotnet build .\Squad.Aca.sln
-dotnet test  .\Squad.Aca.sln
+dotnet test --solution .\Squad.Aca.sln
 dotnet list .\Squad.Aca.sln package --vulnerable --include-transitive
 dotnet list .\Squad.Aca.sln package --deprecated --include-transitive
 ```

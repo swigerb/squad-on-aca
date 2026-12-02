@@ -90,8 +90,10 @@ Copilot CLI flags are composed per session by `worker/lib/agent-policy.js` from 
 An attended session gets:
 
 ```text
---allow-all-tools --agent squad --remote --no-auto-update --deny-tool <pattern> ...
+--allow-all-tools --agent squad --sync-session=on --no-auto-update --deny-tool <pattern> ...
 ```
+
+`--sync-session=on` syncs the session's read-only history to the GitHub account. `ENABLE_GITHUB_REMOTE=false` switches it to `--sync-session=off`. Copilot CLI 1.0.103 removed the `--remote` and `--no-remote` startup flags, and 1.0.116 refuses to start if either is passed. Incoming remote control is now enabled only inside an interactive session (`/remote on`) or from `/environments`, so a headless ACA session cannot accept it.
 
 An unattended session also gets `--no-ask-user` and a longer deny list. Neither attended nor unattended sessions pass `--yolo` to Copilot CLI. `COPILOT_ALLOW_ALL=true` is not set in `worker/Dockerfile`.
 

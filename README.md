@@ -4,7 +4,7 @@
   <img src="docs/images/squad-on-aca-logo.jpg" alt="Squad on Azure Container Apps logo" width="320">
 </p>
 
-Run Brady Gaster's Squad on Azure Container Apps (ACA): one isolated ACA job execution per Squad session, GitHub-hosted code and state, GitHub remote session access, and centralized Aspire telemetry.
+Run Brady Gaster's Squad on Azure Container Apps (ACA): one isolated ACA job execution per Squad session, GitHub-hosted code and state, GitHub session history sync, and centralized Aspire telemetry.
 
 ## See it in action
 
@@ -19,7 +19,7 @@ A 3-minute tour: `squad-aca doctor`, a session dispatched to its own ACA job, th
 | One Squad team per remote session | Manual ACA job execution (`caj-squad-aca-session`) |
 | Ralph scheduler | Scheduled ACA job (`caj-squad-aca-ralph`) polls every 5 minutes and starts ACA session jobs |
 | Pod/container mode | `SQUAD_DEPLOYMENT_MODE=squad-per-pod` and `SQUAD_POD_ID=<session>` by default |
-| GitHub `/remote` session access | Copilot CLI runs with `--remote` by default |
+| GitHub session history sync | Copilot CLI runs with `--sync-session=on` by default (read-only; `ENABLE_GITHUB_REMOTE=false` sends `--sync-session=off`). Copilot CLI 1.0.103 removed the `--remote` startup flag, so incoming `/remote` control cannot be enabled for a headless session |
 | GitHub-backed code | Each session clones `owner/repo`, works in an isolated workspace, and can push a branch/PR |
 | Monitoring | Standalone Aspire Dashboard on ACA as the default OTLP sink, with OTLP API-key auth and browser-token UI auth |
 | Unattended work | ACA watcher app running `squad watch --execute` through the `squad-agent` wrapper |
