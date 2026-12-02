@@ -83,7 +83,7 @@ Container Apps Jobs Operator on the session job (resource-scoped)
 
 The grant is reconciled by `deploy.ps1` on each run.
 
-## GitHub remote sessions
+## GitHub session history sync
 
 Copilot CLI flags are composed per session by `worker/lib/agent-policy.js` from `SQUAD_MODE` and `SQUAD_DISPATCH_SOURCE`.
 
@@ -93,7 +93,11 @@ An attended session gets:
 --allow-all-tools --agent squad --sync-session=on --no-auto-update --deny-tool <pattern> ...
 ```
 
-`--sync-session=on` syncs the session's read-only history to the GitHub account. `ENABLE_GITHUB_REMOTE=false` switches it to `--sync-session=off`. Copilot CLI 1.0.103 removed the `--remote` and `--no-remote` startup flags, and 1.0.116 refuses to start if either is passed. Incoming remote control is now enabled only inside an interactive session (`/remote on`) or from `/environments`, so a headless ACA session cannot accept it.
+`--sync-session=on` syncs the session's read-only history to the GitHub account. `ENABLE_GITHUB_REMOTE=false` switches it to `--sync-session=off`. The variable keeps its old name so existing deployments and dispatch overrides keep working, but it now controls history sync only. Copilot CLI 1.0.103 removed the `--remote` and `--no-remote` startup flags, and 1.0.116 refuses to start if either is passed. Incoming remote control is now enabled only inside an interactive session (`/remote on`) or from `/environments`, so a headless ACA session cannot accept it.
+
+Issue [#171](https://github.com/swigerb/squad-on-aca/issues/171) checked 1.0.116 for a headless way to restore incoming control and found none for a `copilot -p` session: no startup flag, no documented environment variable and no documented settings key. The `ahpEnvironment.*` settings that `/environments` saves are read only by the interactive UI, and a startup or `--sync-session` run always exports history as not steerable. The one headless incoming route is a hidden, long-running host mode (`copilot --host-environment <name>`) that never returns, so it cannot be added to the `copilot -p` argv and would be a separate architecture, not an `ENABLE_GITHUB_REMOTE` setting.
+
+In a non-interactive `-p` run, 1.0.116 only starts the history exporter when a server-side feature flag is on. If synced history does not appear on github.com, run with `--log-level debug` and look for the `Remote exporter setup: syncEnabled=...` line to see whether the exporter started.
 
 An unattended session also gets `--no-ask-user` and a longer deny list. Neither attended nor unattended sessions pass `--yolo` to Copilot CLI. `COPILOT_ALLOW_ALL=true` is not set in `worker/Dockerfile`.
 
