@@ -28,3 +28,12 @@ scripts/tests/golden/cli/*.txt text eol=lf
 # against the SHA-256s in .squad/casting/registry-history.commit.json, so a CRLF
 # checkout (core.autocrlf=true) fails 'squad health'. Pin these to LF everywhere.
 .squad/casting/*.json text eol=lf
+
+# The committed OpenTelemetry smoke dependency definition is installed with
+# `npm ci` inside the Linux image; keep it LF on every checkout.
+worker/telemetry/*.json text eol=lf
+
+# Exact upstream copy: Squad 2.0.0 ships this template with a trailing blank
+# line and .squad/templates/.shipped-manifest.json records the SHA-256 of that
+# content, so it is not edited to satisfy `git diff --check`.
+.squad/templates/copilot-instructions.md whitespace=-blank-at-eof

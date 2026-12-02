@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    Dependency audit gate for every project under aspire/ (issue #159 / #162).
+
+    NuGet audit already warns about known-vulnerable packages; this turns the
+    warning into a build failure so a vulnerable direct OR transitive package can
+    never be restored quietly. The baseline build carried NU1903 and NU1904
+    (Aspire.Hosting.AppHost 9.4.0 and Aspire.Dashboard.Sdk.win-x64 9.4.0) as
+    warnings that nobody was forced to read. NuGetAuditMode=all audits the
+    transitive graph, and NuGetAuditLevel=low reports every severity.
+
+    If an advisory cannot be fixed by upgrading, suppress that one advisory with
+    a <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-..."/> item
+    in the affected project and say why next to it; do not remove this gate.
+  -->
+  <PropertyGroup>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

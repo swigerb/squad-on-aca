@@ -36,7 +36,12 @@ var builder = DistributedApplication.CreateBuilder(args);
 // ---------------------------------------------------------------------------
 var config = builder.Configuration;
 string workerImage = config["Squad:WorkerImage"] ?? "squad-worker:latest";
-string dashboardTag = config["Squad:AspireDashboardTag"] ?? "9.4";
+// The standalone dashboard image tag is pinned (MCR dotnet/aspire-dashboard
+// 13.6.5, index digest sha256:e2b7cf9a4ead932de46c6fa2a289c7d6159cfcf06a51aa65f38253a8fae75407
+// when it was chosen) and MUST equal the tag scripts/deploy.ps1 deploys;
+// scripts/validate.ps1 asserts the two and appsettings.json agree. The
+// dashboard image is versioned independently of the Aspire.Hosting packages.
+string dashboardTag = config["Squad:AspireDashboardTag"] ?? "13.6.5";
 string githubRepository = config["Squad:GitHubRepository"] ?? "<github-owner>/<repo>";
 string githubRef = config["Squad:GitHubRef"] ?? "main";
 

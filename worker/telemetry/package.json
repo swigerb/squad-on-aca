@@ -1,0 +1,15 @@
+{
+  "name": "squad-on-aca-telemetry-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned OpenTelemetry dependencies for the telemetry-smoke mode (worker/entrypoint.sh). Installed with `npm ci`; package-lock.json pins every transitive package.",
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-logs-otlp-proto": "0.301.2",
+    "@opentelemetry/exporter-metrics-otlp-proto": "0.301.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "0.301.2",
+    "@opentelemetry/sdk-logs": "3.1.1",
+    "@opentelemetry/sdk-metrics": "3.1.1",
+    "@opentelemetry/sdk-node": "0.301.2"
+  }
+}

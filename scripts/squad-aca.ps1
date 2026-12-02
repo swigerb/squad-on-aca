@@ -146,14 +146,40 @@ function Ensure-InitialCommit {
     }
 }
 
+function Invoke-SquadCliVerb {
+    <#
+    .SYNOPSIS
+        Runs a Squad CLI verb through the installed `squad`, or `npx` when it is
+        absent, and refuses to carry on when the native command fails.
+
+    .DESCRIPTION
+        PowerShell does not turn a non-zero native exit into an error, so a
+        failing upgrade/init/export/import used to fall through into the work
+        that depends on it (installing the agent, redeploying, syncing state)
+        and the CLI still exited 0. The exit status is read immediately, before
+        anything else can overwrite it.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Verb,
+        [string[]]$CliArguments = @()
+    )
+    $global:LASTEXITCODE = 0
+    if (Get-Command squad -ErrorAction SilentlyContinue) {
+        $display = "squad $Verb"
+        & squad $Verb @CliArguments
+    } else {
+        $display = "npx -y @bradygaster/squad-cli@latest $Verb"
+        & npx -y "@bradygaster/squad-cli@latest" $Verb @CliArguments
+    }
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "'$display' failed with exit code $exitCode. Nothing after it was run. Fix the error above and re-run."
+    }
+}
+
 function Invoke-SquadInit {
     if (Test-Path ".squad\team.md") { return }
-    $squad = Get-Command squad -ErrorAction SilentlyContinue
-    if ($squad) {
-        squad init --preset default --no-workflows
-    } else {
-        npx -y @bradygaster/squad-cli@latest init --preset default --no-workflows
-    }
+    Invoke-SquadCliVerb -Verb "init" -CliArguments @("--preset", "default", "--no-workflows")
 }
 
 function Read-JsonFile {
@@ -2114,11 +2140,7 @@ function Invoke-SubSquad {
 
 function Invoke-Upgrade {
     param([string[]]$Items)
-    if (Get-Command squad -ErrorAction SilentlyContinue) {
-        squad upgrade
-    } else {
-        npx -y @bradygaster/squad-cli@latest upgrade
-    }
+    Invoke-SquadCliVerb -Verb "upgrade"
     Install-CopilotAgent
     if (Has-Option $Items @("--deploy")) {
         & (Join-Path $ScriptDir "deploy.ps1")
@@ -2189,11 +2211,7 @@ function Invoke-Export {
     param([string[]]$Items)
     Ensure-ExistingSquad
     $file = if ($Items.Count -gt 0 -and -not $Items[0].StartsWith("-")) { $Items[0] } else { "squad-export.json" }
-    if (Get-Command squad -ErrorAction SilentlyContinue) {
-        squad export --out $file
-    } else {
-        npx -y @bradygaster/squad-cli@latest export --out $file
-    }
+    Invoke-SquadCliVerb -Verb "export" -CliArguments @("--out", $file)
     Write-Output "Exported Squad state to $file"
 }
 
@@ -2201,11 +2219,7 @@ function Invoke-Import {
     param([string[]]$Items)
     $file = if ($Items.Count -gt 0 -and -not $Items[0].StartsWith("-")) { $Items[0] } else { "" }
     if (-not $file) { throw "Usage: squad-aca import <file>" }
-    if (Get-Command squad -ErrorAction SilentlyContinue) {
-        squad import $file
-    } else {
-        npx -y @bradygaster/squad-cli@latest import $file
-    }
+    Invoke-SquadCliVerb -Verb "import" -CliArguments @($file)
     Sync-LocalSquadState
 }
 

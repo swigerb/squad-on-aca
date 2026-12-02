@@ -59,6 +59,8 @@ public sealed class SquadAcaAIAgent : AIAgent
     // The run timeout is what bounds an execution stuck reporting it.
     private static readonly string[] TerminalStates = ["Succeeded", "Failed", "TimedOut", "Cancelled"];
 
+    private static readonly TimeSpan MaxSingleDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private readonly ISquadAgent _inner;
     private readonly SquadAcaAgentOptions _options;
     private readonly ISquadPollingClock _clock;
@@ -288,11 +290,88 @@ public sealed class SquadAcaAIAgent : AIAgent
         TimeSpan wait = interval < remaining ? interval : remaining;
         await _clock.DelayAsync(wait, cancellationToken).ConfigureAwait(false);
 
-        SquadSessionStatus status = await _inner
-            .GetSessionStatusAsync(result.Handle, cancellationToken)
-            .ConfigureAwait(false);
+        SquadSessionStatus status = await ReadStatusWithinBudgetAsync(
+            result, lastStatus, deadline, started, cancellationToken).ConfigureAwait(false);
 
         return new PollStep(status, IsTerminal(status.Status), NextInterval(interval));
+    }
+
+    /// <summary>
+    /// One status read, bounded by what is left of the run deadline.
+    /// </summary>
+    /// <remarks>
+    /// Without this a stalled control-plane call outlives <c>RunTimeout</c>
+    /// indefinitely, because the only token the read saw was the caller's. A read
+    /// that is already complete is never raced, so the happy path spends no extra
+    /// wait. A read that loses the race is cancelled AND awaited: the real
+    /// invoker kills the CLI process it owns on that cancellation, and returning
+    /// before it unwinds would abandon that process. Caller cancellation is told
+    /// apart from budget expiry by the caller's own token, so it still surfaces
+    /// as cancellation.
+    /// </remarks>
+    private async Task<SquadSessionStatus> ReadStatusWithinBudgetAsync(
+        SquadSessionResult result,
+        string lastStatus,
+        DateTimeOffset deadline,
+        DateTimeOffset started,
+        CancellationToken cancellationToken)
+    {
+        using var readSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task<SquadSessionStatus> read = _inner.GetSessionStatusAsync(result.Handle, readSource.Token);
+        if (read.IsCompleted)
+        {
+            return await read.ConfigureAwait(false);
+        }
+
+        using var budgetSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task budgetTask = WaitUntilAsync(deadline, budgetSource.Token);
+
+        Task first = await Task.WhenAny(read, budgetTask).ConfigureAwait(false);
+        if (ReferenceEquals(first, read) || budgetTask.Status != TaskStatus.RanToCompletion)
+        {
+            await budgetSource.CancelAsync().ConfigureAwait(false);
+            await ObserveAsync(budgetTask).ConfigureAwait(false);
+            return await read.ConfigureAwait(false);
+        }
+
+        // The budget ran out while the read was still pending.
+        await readSource.CancelAsync().ConfigureAwait(false);
+        await ObserveAsync(read).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        throw await BuildTimeoutAsync(result, lastStatus, _clock.UtcNow - started).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="deadline"/>, in slices no longer than
+    /// <see cref="MaxSingleDelay"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Task.Delay(TimeSpan, CancellationToken)"/> rejects anything
+    /// above <see cref="uint.MaxValue"/> - 1 milliseconds (about 49.7 days), and
+    /// <c>RunTimeout</c> is only required to be positive, so a longer deadline is
+    /// spent in capped slices instead of throwing on the first pending read.
+    /// </remarks>
+    private async Task WaitUntilAsync(DateTimeOffset deadline, CancellationToken cancellationToken)
+    {
+        TimeSpan remaining = deadline - _clock.UtcNow;
+        while (remaining > TimeSpan.Zero)
+        {
+            await _clock.DelayAsync(remaining < MaxSingleDelay ? remaining : MaxSingleDelay, cancellationToken)
+                .ConfigureAwait(false);
+            remaining = deadline - _clock.UtcNow;
+        }
+    }
+
+    private static async Task ObserveAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Only unwinding matters; the outcome is decided by the caller.
+        }
     }
 
     private TimeSpan NextInterval(TimeSpan current)

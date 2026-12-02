@@ -147,6 +147,7 @@ function New-SquadCliStubEnvironment {
     $acaLog = Join-Path $Root "aca-calls.log"
     $armLog = Join-Path $Root "arm-calls.log"
     $curlLog = Join-Path $Root "curl-calls.log"
+    $npxLog = Join-Path $Root "npx-calls.log"
     # Shared, ordered, cross-tool call log. `az` and the lease store both append
     # to it, so a test can assert that the lease write precedes the compute
     # request BY INDEX. It is deliberately NOT part of the golden capture: the
@@ -156,6 +157,7 @@ function New-SquadCliStubEnvironment {
     Set-Content -LiteralPath $ghLog -Value "" -NoNewline -Encoding ascii
     Set-Content -LiteralPath $armLog -Value "" -NoNewline -Encoding utf8
     Set-Content -LiteralPath $curlLog -Value "" -NoNewline -Encoding ascii
+    Set-Content -LiteralPath $npxLog -Value "" -NoNewline -Encoding ascii
     Set-Content -LiteralPath $squadLog -Value "" -NoNewline -Encoding ascii
     Set-Content -LiteralPath $acaLog -Value "" -NoNewline -Encoding ascii
     Set-Content -LiteralPath $callLog -Value "" -NoNewline -Encoding ascii
@@ -477,6 +479,7 @@ goto sqok
 echo "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-squad-stub/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uai-squad-aca-acrpull"
 goto sqok
 :sqdriftacr
+if "%A2%"=="build" goto sqacrbuild
 if not "%SQUAD_STUB_DRIFT%"=="1" goto sqok
 if not "%A2%"=="show" goto sqok
 echo "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-squad-stub/providers/Microsoft.ContainerRegistry/registries/acrsquadstub"
@@ -493,6 +496,13 @@ goto sqok
 :sqdriftrolescoperegistry
 echo [{"roleDefinitionName":"AcrPull","scope":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-squad-stub/providers/Microsoft.ContainerRegistry/registries/acrsquadstub","name":"aaaaaaaa-0000-0000-0000-000000000001","principalId":"22222222-2222-2222-2222-222222222222"}]
 goto sqok
+:sqacrbuild
+rem `az acr build` is a native command whose exit status the deploy must read.
+rem SQUAD_STUB_ACR_BUILD_RC makes it fail the way a real remote build does.
+if "%SQUAD_STUB_ACR_BUILD_RC%"=="" goto sqok
+if "%SQUAD_STUB_ACR_BUILD_RC%"=="0" goto sqok
+>&2 echo ERROR: stub acr build failed
+exit /b %SQUAD_STUB_ACR_BUILD_RC%
 :sqok
 exit /b 0
 '@
@@ -551,10 +561,23 @@ exit /b 0
 >>"%SQUAD_STUB_SQUAD_LOG%" echo %*
 if "%~1"=="health" if "%~2"=="--json" goto sqhealth
 echo STUB-SQUAD-ACK
-exit /b 0
+if "%SQUAD_STUB_SQUAD_RC%"=="" exit /b 0
+exit /b %SQUAD_STUB_SQUAD_RC%
 :sqhealth
 echo {"schema":"squad-health/v1","status":"pass","checks":[{"id":"team","status":"pass","message":"stub team state is present"},{"id":"registry-charters","status":"pass","message":"stub registry charters are readable"},{"id":"routing","status":"pass","message":"stub routing is readable"},{"id":"state-backend","status":"pass","message":"stub state backend is local"},{"id":"env-vars","status":"pass","message":"stub environment is ready"}]}
 exit /b 0
+'@
+
+    # --- Fake `npx` ---------------------------------------------------------
+    # The no-`squad` fallback for init/upgrade/export/import is
+    # `npx -y @bradygaster/squad-cli@latest <verb>`. Stubbing it keeps those
+    # paths offline (no package traffic) and lets a test choose its exit code.
+    Write-SquadCliCmdStub -LiteralPath (Join-Path $binDir "npx.cmd") -Value @'
+@echo off
+>>"%SQUAD_STUB_NPX_LOG%" echo %*
+echo STUB-NPX-ACK
+if "%SQUAD_STUB_NPX_RC%"=="" exit /b 0
+exit /b %SQUAD_STUB_NPX_RC%
 '@
 
     # --- Fake `curl` (issue #90 finding 3, doctor's Aspire URL reachability) -
@@ -767,6 +790,7 @@ exit /b 0
         AcaLog     = $acaLog
         ArmLog     = $armLog
         CurlLog    = $curlLog
+        NpxLog     = $npxLog
         LeaseDir   = $leaseDir
         CallLog    = $callLog
         FakeGhPath = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "worker\tests\lib\fake-gh.js")
@@ -921,6 +945,7 @@ function Reset-SquadCliStubLog {
     if ($Stub.SquadLog) { Set-Content -LiteralPath $Stub.SquadLog -Value "" -NoNewline -Encoding ascii }
     if ($Stub.AcaLog) { Set-Content -LiteralPath $Stub.AcaLog -Value "" -NoNewline -Encoding ascii }
     if ($Stub.CurlLog) { Set-Content -LiteralPath $Stub.CurlLog -Value "" -NoNewline -Encoding ascii }
+    if ($Stub.NpxLog) { Set-Content -LiteralPath $Stub.NpxLog -Value "" -NoNewline -Encoding ascii }
 }
 
 function Get-SquadCliStubCall {
@@ -937,7 +962,7 @@ function Get-SquadCliStubCall {
     #>
     param(
         [Parameter(Mandatory = $true)][object]$Stub,
-        [ValidateSet("az", "gh", "squad", "aca", "arm", "curl")][string]$Tool = "az"
+        [ValidateSet("az", "gh", "squad", "aca", "arm", "curl", "npx")][string]$Tool = "az"
     )
     $path = switch ($Tool) {
         "gh"    { $Stub.GhLog }
@@ -945,6 +970,7 @@ function Get-SquadCliStubCall {
         "aca"   { $Stub.AcaLog }
         "arm"   { $Stub.ArmLog }
         "curl"  { $Stub.CurlLog }
+        "npx"   { $Stub.NpxLog }
         default { $Stub.AzLog }
     }
     if (-not $path -or -not (Test-Path $path)) { return @() }
@@ -1037,6 +1063,10 @@ function Invoke-SquadCliCapture {
         [string]$CredentialFileCapture = "",
         [string]$DriftMode = "",
         [int]$CurlExitCode = 0,
+        [int]$SquadExitCode = 0,
+        [int]$NpxExitCode = 0,
+        [int]$AcrBuildExitCode = 0,
+        [switch]$HideInstalledSquad,
         [string]$ForbiddenAzArgValue = "",
         [switch]$FailOnAzPercentToken
     )
@@ -1051,6 +1081,7 @@ function Invoke-SquadCliCapture {
                   "SQUAD_STUB_GH_LOG", "SQUAD_STUB_SQUAD_LOG",
                   "SQUAD_STUB_ACA_LOG", "SQUAD_STUB_ARM_LOG", "SQUAD_STUB_ARM_MALFORMED",
                   "SQUAD_STUB_CURL_LOG", "SQUAD_STUB_CURL_RC",
+                  "SQUAD_STUB_SQUAD_RC", "SQUAD_STUB_NPX_LOG", "SQUAD_STUB_NPX_RC", "SQUAD_STUB_ACR_BUILD_RC",
                   "SQUAD_STUB_FIXTURES",
                   "SQUAD_STUB_STOP_RC", "SQUAD_STUB_START_RC",
                   "SQUAD_STUB_STOP_ERR", "SQUAD_STUB_EXEC_SEQ", "SQUAD_STUB_EXEC_STUCK",
@@ -1080,6 +1111,22 @@ function Invoke-SquadCliCapture {
     $exitCode = $null
     try {
         $env:PATH = "$($Stub.BinDir);$($env:PATH)"
+        if ($HideInstalledSquad) {
+            # Drop every PATH directory that holds a real `squad` so the script
+            # takes its npx fallback on a machine that has squad installed. The
+            # stub bin is kept; a test removes its squad.cmd.
+            $stubBin = $Stub.BinDir.TrimEnd('\')
+            $squadDirs = @(Get-Command squad -All -ErrorAction SilentlyContinue |
+                ForEach-Object { Split-Path -Parent $_.Source } |
+                Where-Object { $_.TrimEnd('\') -ne $stubBin })
+            if ($squadDirs.Count -gt 0) {
+                $keep = @($env:PATH -split [System.IO.Path]::PathSeparator | Where-Object {
+                    $entry = $_.TrimEnd('\')
+                    $entry -eq $stubBin -or -not ($squadDirs | Where-Object { $_.TrimEnd('\') -eq $entry })
+                })
+                $env:PATH = $keep -join [System.IO.Path]::PathSeparator
+            }
+        }
         # Cover every way a PowerShell host derives $HOME (5.1 uses
         # HOMEDRIVE+HOMEPATH; 7 prefers HOME, then USERPROFILE).
         $root = [System.IO.Path]::GetPathRoot($Stub.HomeDir).TrimEnd('\')
@@ -1092,6 +1139,10 @@ function Invoke-SquadCliCapture {
         $env:SQUAD_STUB_SQUAD_LOG = $Stub.SquadLog
         $env:SQUAD_STUB_CURL_LOG = $Stub.CurlLog
         $env:SQUAD_STUB_CURL_RC = "$CurlExitCode"
+        $env:SQUAD_STUB_SQUAD_RC = "$SquadExitCode"
+        $env:SQUAD_STUB_NPX_LOG = $Stub.NpxLog
+        $env:SQUAD_STUB_NPX_RC = "$NpxExitCode"
+        $env:SQUAD_STUB_ACR_BUILD_RC = "$AcrBuildExitCode"
         $env:SQUAD_STUB_FIXTURES = $Stub.FixtureDir
         # Dates and numbers otherwise render under the host's locale, so a
         # capture taken on an en-US box would not match one taken on a de-DE
@@ -1251,6 +1302,7 @@ function Invoke-SquadCliCapture {
         SquadCalls = @(Get-SquadCliStubCall -Stub $Stub -Tool squad)
         AcaCalls   = @(Get-SquadCliStubCall -Stub $Stub -Tool aca)
         CurlCalls  = @(Get-SquadCliStubCall -Stub $Stub -Tool curl)
+        NpxCalls   = @(Get-SquadCliStubCall -Stub $Stub -Tool npx)
     }
 }
 

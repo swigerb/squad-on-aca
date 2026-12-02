@@ -8,12 +8,16 @@
 #
 # WHY THE ENFORCEMENT IS HERE AND NOT IN COPILOT FLAGS
 # ----------------------------------------------------
-# The Copilot CLI (verified against the pinned @github/copilot 1.0.69-2 via
+# The Copilot CLI (verified against the pinned @github/copilot 1.0.116 via
 # `copilot help permissions`) has tool-granular and URL-granular permissions,
-# and a single CWD-vs-everything path switch. It has NO path-scoped write
-# permission and no `--deny-path`. "May write to the repository but not to
-# .squad/policies" is therefore not expressible as a flag, at all. Enforcing
-# governance through flags would be decoration, so it is enforced here:
+# and a single CWD-vs-everything path switch. It has no `--deny-path`. Since
+# 1.0.116 a `write(path)` rule can scope Copilot's built-in file-edit tools to
+# a path, but the help states that "a rule with a path does not apply to shell
+# commands" -- and a shell can write anywhere the OS lets it. "May write to the
+# repository but not to .squad/policies" is therefore still not expressible as
+# a flag for the shell. Enforcing governance through flags would be decoration,
+# so it is enforced here (adding `write(path)` denies on top is possible
+# defence in depth, deliberately not done in this change):
 #
 #   1. PREVENTIVE  every governance path is stripped of write bits before the
 #                  agent starts, and the four commands that could put them back

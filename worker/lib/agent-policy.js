@@ -28,8 +28,8 @@
  * rather than a claim.
  *
  * WHAT THE COPILOT CLI ACTUALLY GIVES US (verified against @github/copilot
- * 1.0.69-2, the version pinned in worker/Dockerfile, via `copilot help
- * permissions`)
+ * 1.0.116, the version pinned in worker/Dockerfile, via `copilot help
+ * permissions`; 1.0.69-2 gave the same answers for everything below)
  * ---------------------------------------------------------------------------
  *   * `--deny-tool <pattern>` with patterns `shell(cmd)`, `write`,
  *     `<mcp-server>(tool)` and `url(...)`. "Denial rules always take precedence
@@ -160,9 +160,9 @@ const TRUST_UNTRUSTED = 'untrusted';
  *
  * These are not a blanket deny of git/gh -- an issue-triggered session still
  * needs `git commit`, `git diff`, `gh issue view`, `gh pr view`, and so on to
- * do useful work, and `--no-remote` is not used here either (that flag
- * disables the CLI's own network tools wholesale, which is a different,
- * coarser control this change does not touch). What is removed is the narrow
+ * do useful work, and session sync is not forced off here either
+ * (`--sync-session` follows ENABLE_GITHUB_REMOTE alone, a different, coarser
+ * control this change does not touch). What is removed is the narrow
  * set of primitives that let the AGENT itself publish or fetch external
  * content on an untrusted run:
  *
@@ -861,13 +861,23 @@ function resolvePolicy(input) {
     }
   }
 
-  const remote = normalize(opts.enableGithubRemote) !== 'false';
+  // ENABLE_GITHUB_REMOTE. Copilot CLI 1.0.103 retired the `--remote` /
+  // `--no-remote` startup flags; 1.0.116 refuses to start with either ("--remote
+  // was removed. Use /remote on in a session"). Incoming remote CONTROL is now
+  // an in-session (/remote on) or /environments setting with no startup flag,
+  // so a headless container cannot opt in to it. What a launch can still say
+  // is whether the session syncs its read-only history to the GitHub account:
+  // `--sync-session=on|off`, which per `copilot --help` "does not enable
+  // incoming control" -- narrower than the old `--remote` default, never
+  // wider. The `=value` form keeps it one token, so it survives
+  // `squad --copilot-flags`' whitespace split below.
+  const syncSession = normalize(opts.enableGithubRemote) !== 'false';
 
   // `--allow-all-tools` NOT `--yolo`: the CLI documents the former as required
   // for non-interactive mode, while the latter additionally drops path and URL
   // scoping. Path scoping is the half that matters here, so it stays on.
   const flags = ['--allow-all-tools', '--agent', 'squad'];
-  flags.push(remote ? '--remote' : '--no-remote');
+  flags.push(syncSession ? '--sync-session=on' : '--sync-session=off');
   flags.push('--no-auto-update');
   if (tier === TIER_AUTONOMOUS) {
     // An `ask_user` call with no user is an unbounded hang on a cron job.

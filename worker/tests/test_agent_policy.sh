@@ -37,6 +37,7 @@ policy() {
   env -u SQUAD_MODE -u SQUAD_DISPATCH_SOURCE -u SQUAD_COPILOT_FLAGS -u SQUAD_EXECUTION_MODE \
       -u GH_TOKEN -u GITHUB_TOKEN -u COPILOT_GITHUB_TOKEN \
       -u SQUAD_COPILOT_TOKEN_PROVENANCE -u SQUAD_ALLOW_SHARED_COPILOT_TOKEN \
+    ENABLE_GITHUB_REMOTE="${POLICY_ENABLE_GITHUB_REMOTE:-}" \
     SQUAD_MODE="$mode" \
     SQUAD_DISPATCH_SOURCE="$source" \
     SQUAD_COPILOT_FLAGS="$extra" \
@@ -152,7 +153,7 @@ assert_not_contains "$autonomous_flags" "--allow-all-urls" "autonomous: --allow-
 # "required for non-interactive mode", and there is no interactive approver in a
 # container on EITHER plane. It is not the escalation — --allow-all-paths and
 # --allow-all-urls were. Deny rules take precedence over it (verified against
-# @github/copilot 1.0.69-2, `copilot help permissions`).
+# @github/copilot 1.0.116, `copilot help permissions`).
 assert_contains "$autonomous_flags" "--allow-all-tools" "autonomous: --allow-all-tools is retained for non-interactive operation"
 
 # Never prompt on an unattended run: a prompt with nobody there is a hang.
@@ -545,8 +546,36 @@ assert_not_contains "$remote_prompt_flags" "--deny-tool shell(git)" "untrusted d
 assert_not_contains "$remote_prompt_flags" "--deny-tool shell(gh)" "untrusted does not deny bare shell(gh) (only shell(gh pr))"
 assert_not_contains "$remote_prompt_flags" "shell(npm)" "untrusted does not deny npm"
 assert_not_contains "$remote_prompt_flags" "shell(pip)" "untrusted does not deny pip"
-assert_not_contains "$remote_prompt_flags" "--no-remote" "untrusted narrowing does not force --no-remote"
-assert_contains     "$remote_prompt_flags" "--remote" "the remote flag is governed by ENABLE_GITHUB_REMOTE, unaffected by trust"
+assert_not_contains "$remote_prompt_flags" "--sync-session=off" "untrusted narrowing does not force session sync off"
+assert_contains     "$remote_prompt_flags" "--sync-session=on" "session sync is governed by ENABLE_GITHUB_REMOTE, unaffected by trust"
+
+# Copilot CLI 1.0.103 retired `--remote` / `--no-remote`; 1.0.116 exits at
+# startup with "--remote was removed" if either token is present. So no mode,
+# source or ENABLE_GITHUB_REMOTE value may emit them, and the switch must map
+# to the surviving `--sync-session=on|off` as ONE argv token (the `=` form is
+# what survives `squad --copilot-flags`' whitespace split).
+echo "-- retired remote flags --"
+for m in prompt new-project shell smoke telemetry-smoke ralph watch triage loop; do
+  for s in local-cli ralph watch; do
+    for r in "" true false; do
+      argv_lines="$(POLICY_ENABLE_GITHUB_REMOTE="$r" policy "$m" "$s" '' aca-job argv)"
+      label="mode '${m}' source '${s}' ENABLE_GITHUB_REMOTE='${r:-<unset>}'"
+      if printf '%s\n' "$argv_lines" | grep -qxE -- '--(no-)?remote'; then
+        assert_eq "no retired flag" "retired --remote/--no-remote emitted" "${label}: never emits a retired remote flag"
+      else
+        assert_eq "no retired flag" "no retired flag" "${label}: never emits a retired remote flag"
+      fi
+      expected="--sync-session=on"
+      [ "$r" = "false" ] && expected="--sync-session=off"
+      assert_eq "1" "$(printf '%s\n' "$argv_lines" | grep -cxF -- "$expected")" \
+        "${label}: emits exactly one ${expected} token"
+    done
+  done
+done
+assert_contains "$(POLICY_ENABLE_GITHUB_REMOTE=false policy prompt local-cli '' aca-job squad-flags)" "--sync-session=off" \
+  "ENABLE_GITHUB_REMOTE=false reaches squad --copilot-flags as --sync-session=off"
+assert_contains "$(policy smoke local-cli '' aca-job hub-argv-json)" '"--sync-session=on"' \
+  "the Hub argv carries the same single --sync-session=on token"
 
 # MUTATION PROOF M4 target: removing shell(git push) from
 # UNTRUSTED_INPUT_DENY_TOOLS makes the "untrusted (ralph): denies shell(git

@@ -163,7 +163,7 @@ if (-not $IsWindowsHost) {
     $lfRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("cmd-stub-lf-" + [guid]::NewGuid().ToString("N"))
     $lfTests = Join-Path $lfRoot "tests"
     $lfCases = @(
-        @{ File = "cli-stub-harness.ps1";            Factory = "New-SquadCliStubEnvironment";  Shims = @("az", "gh", "squad", "curl", "aca") },
+        @{ File = "cli-stub-harness.ps1";            Factory = "New-SquadCliStubEnvironment";  Shims = @("az", "gh", "squad", "npx", "curl", "aca") },
         @{ File = "rbac-drift-stub-harness.ps1";     Factory = "New-RbacDriftStubEnvironment"; Shims = @("az") },
         @{ File = "job-drift-stub-harness.ps1";      Factory = "New-JobDriftStubEnvironment";  Shims = @("az") },
         @{ File = "proc-isolation-stub-harness.ps1"; Factory = "New-ProcIsoStubEnvironment";   Shims = @("az") }
@@ -497,7 +497,8 @@ if (-not (Test-Path $aspireDir)) {
             "Squad.Aca.Agents.Tests\Squad.Aca.Agents.Tests.csproj",
             "Squad.Aca.Agents.MAF\Squad.Aca.Agents.MAF.csproj",
             "Squad.Aca.Agents.MAF.Tests\Squad.Aca.Agents.MAF.Tests.csproj",
-            "Squad.Aca.Agents.MAF.Sample\Squad.Aca.Agents.MAF.Sample.csproj")) {
+            "Squad.Aca.Agents.MAF.Sample\Squad.Aca.Agents.MAF.Sample.csproj",
+            "Squad.Aca.AppHost\Squad.Aca.AppHost.csproj")) {
             if ($slnText -notlike "*$proj*") { $missingFromSln += $proj }
         }
         if ($missingFromSln.Count -eq 0) {
@@ -536,6 +537,62 @@ if (-not (Test-Path $aspireDir)) {
         Add-Fail "aspire/Squad.Aca.Agents.MAF.Sample missing"
     }
 
+    # Issue #162: all six projects target the same .NET 11 framework and the SDK
+    # is pinned by aspire/global.json, so a project left behind on an older
+    # target (or a pin that drifts to a prerelease) is a failure here instead of
+    # a surprise at build time on a machine that happens to have another SDK.
+    $expectedTfm = "net11.0"
+    $tfmDrift = @()
+    foreach ($csproj in $csprojs) {
+        $tfmXml = [xml](Get-Content -LiteralPath $csproj.FullName -Raw)
+        $tfm = @($tfmXml.SelectNodes("//TargetFramework")) | ForEach-Object { $_.InnerText } | Select-Object -First 1
+        if ($tfm -ne $expectedTfm) { $tfmDrift += "$($csproj.Name)=$tfm" }
+    }
+    if ($csprojs.Count -eq 6 -and $tfmDrift.Count -eq 0) {
+        Add-Pass "All six aspire projects target $expectedTfm"
+    } else {
+        Add-Fail "Every aspire project must target $expectedTfm (found $($csprojs.Count) projects; drift: $($tfmDrift -join ', '))"
+    }
+
+    $globalJsonPath = Join-Path $aspireDir "global.json"
+    $dotnetSdkPin = $null
+    if (Test-Path $globalJsonPath) {
+        $globalJson = Get-Content -LiteralPath $globalJsonPath -Raw | ConvertFrom-Json
+        $dotnetSdkPin = [string]$globalJson.sdk.version
+        if ($dotnetSdkPin -match '^11\.0\.\d+$' -and $globalJson.sdk.allowPrerelease -eq $false) {
+            Add-Pass "aspire/global.json pins the stable .NET 11 SDK ($dotnetSdkPin, allowPrerelease=false)"
+        } else {
+            Add-Fail "aspire/global.json must pin a stable 11.0.x SDK with allowPrerelease=false (found '$dotnetSdkPin')"
+        }
+    } else {
+        Add-Fail "aspire/global.json missing; the .NET SDK is not pinned"
+    }
+
+    $buildPropsPath = Join-Path $aspireDir "Directory.Build.props"
+    $buildPropsRaw = if (Test-Path $buildPropsPath) { Get-Content -LiteralPath $buildPropsPath -Raw } else { "" }
+    if ($buildPropsRaw -match '<NuGetAuditMode>all</NuGetAuditMode>' -and $buildPropsRaw -match 'WarningsAsErrors[^<]*NU1901;NU1902;NU1903;NU1904') {
+        Add-Pass "aspire/Directory.Build.props turns NuGet vulnerability advisories (direct and transitive) into build errors"
+    } else {
+        Add-Fail "aspire/Directory.Build.props must audit the transitive graph and treat NU1901-NU1904 as errors"
+    }
+
+    # The standalone Aspire Dashboard image is deployed by deploy.ps1 and modelled
+    # by the AppHost. They used to disagree (:latest vs 9.4). One pinned tag, three
+    # places, and never a floating one.
+    $dashTags = @{}
+    $appHostCs = Join-Path $aspireDir "Squad.Aca.AppHost\AppHost.cs"
+    $appSettings = Join-Path $aspireDir "Squad.Aca.AppHost\appsettings.json"
+    $deployPs1 = Join-Path $RepoRoot "scripts\deploy.ps1"
+    if ((Test-Path $appHostCs) -and ((Get-Content -LiteralPath $appHostCs -Raw) -match 'config\["Squad:AspireDashboardTag"\]\s*\?\?\s*"([^"]+)"')) { $dashTags["AppHost.cs"] = $Matches[1] }
+    if (Test-Path $appSettings) { $dashTags["appsettings.json"] = [string]((Get-Content -LiteralPath $appSettings -Raw | ConvertFrom-Json).Squad.AspireDashboardTag) }
+    if ((Test-Path $deployPs1) -and ((Get-Content -LiteralPath $deployPs1 -Raw) -match 'mcr\.microsoft\.com/dotnet/aspire-dashboard:([A-Za-z0-9._-]+)')) { $dashTags["deploy.ps1"] = $Matches[1] }
+    $distinctTags = @($dashTags.Values | Select-Object -Unique)
+    if ($dashTags.Count -eq 3 -and $distinctTags.Count -eq 1 -and $distinctTags[0] -match '^\d+\.\d+\.\d+$') {
+        Add-Pass "The Aspire Dashboard image tag is pinned and identical in AppHost.cs, appsettings.json and deploy.ps1 ($($distinctTags[0]))"
+    } else {
+        Add-Fail "Aspire Dashboard tag must be one exact x.y.z in AppHost.cs, appsettings.json and deploy.ps1; found: $(($dashTags.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')"
+    }
+
     # .NET build AND test run whenever a dotnet SDK is present -- NOT behind
     # -RunDotnet. A test that only runs when someone remembers a flag is close to
     # no test at all, and these tests are the gate for the agent contract. They
@@ -553,6 +610,28 @@ if (-not (Test-Path $aspireDir)) {
             Add-Skip "dotnet build/test (no dotnet SDK on PATH)"
         }
     } else {
+        # global.json pins the SDK, so a machine with only an older SDK cannot run
+        # the gate at all. That is an environment block: counted and visible as a
+        # SKIP, a FAILURE under -RunDotnet (CI), and never a silent pass.
+        # A missing SDK writes to stderr; under Windows PowerShell 5.1 with
+        # ErrorActionPreference=Stop that redirected stderr would abort the run.
+        $sdkProbe = $null
+        $sdkProbeExit = -1
+        $previousEap = $ErrorActionPreference
+        Push-Location $aspireDir
+        try {
+            $ErrorActionPreference = "Continue"
+            $sdkProbe = & $dotnet.Source --version 2>&1
+            $sdkProbeExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousEap
+            Pop-Location
+        }
+        if ($sdkProbeExit -ne 0) {
+            $why = "the pinned .NET SDK $dotnetSdkPin (aspire/global.json) is not installed"
+            if ($RunDotnet) { Add-Fail "dotnet build/test cannot run: $why" }
+            else { Add-Skip "dotnet build/test ($why)" }
+        } else {
         Push-Location $aspireDir
         try {
             Write-Host "  Running dotnet build..."
@@ -563,14 +642,32 @@ if (-not (Test-Path $aspireDir)) {
 
             if ($buildExit -eq 0) {
                 Write-Host "  Running dotnet test..."
-                & $dotnet.Source test "Squad.Aca.sln" -nologo --no-build --verbosity quiet
+                # aspire/global.json opts into Microsoft.Testing.Platform mode
+                # (xunit.v3), which takes the solution through --solution.
+                & $dotnet.Source test --solution "Squad.Aca.sln" --no-build --verbosity quiet
                 if ($LASTEXITCODE -eq 0) { Add-Pass "dotnet test succeeded" }
                 else { Add-Fail "dotnet test failed (exit $LASTEXITCODE)" }
             } else {
                 Add-Skip "dotnet test (build failed, so the result would be meaningless)"
             }
+
+            # Vulnerable and deprecated packages, direct and transitive. Querying
+            # the feed can fail for reasons that are not a finding (no network),
+            # so that is a visible SKIP, or a FAILURE under -RunDotnet.
+            foreach ($audit in @("vulnerable", "deprecated")) {
+                $auditOut = & $dotnet.Source list "Squad.Aca.sln" package "--$audit" --include-transitive 2>&1 | Out-String
+                if ($LASTEXITCODE -ne 0 -or $auditOut -match 'error') {
+                    if ($RunDotnet) { Add-Fail "dotnet list package --$audit could not complete: $($auditOut.Trim())" }
+                    else { Add-Skip "dotnet list package --$audit (could not query the feed)" }
+                } elseif ($auditOut -match 'has the following (vulnerable|deprecated) packages') {
+                    Add-Fail "dotnet list package --$audit --include-transitive reports findings:`n$auditOut"
+                } else {
+                    Add-Pass "dotnet list package --$audit --include-transitive reports nothing for any aspire project"
+                }
+            }
         } finally {
             Pop-Location
+        }
         }
     }
 }
@@ -3503,6 +3600,120 @@ if (-not (Test-Path $harness)) {
             if ($shimStub) { Remove-SquadCliStubEnvironment -Stub $shimStub }
         }
 
+        # Issue #160: a failing `squad upgrade` / npx upgrade / `az acr build` used to
+        # be ignored, so the CLI went on to install the agent, redeploy and report a
+        # healthy doctor over a half-applied upgrade. Each native call's exit status
+        # now decides what runs next.
+        $nativeCases = @(
+            @{ Label = "installed squad upgrade"; Hide = $false; SquadRc = 7; NpxRc = 0; Fail = $true },
+            @{ Label = "installed squad upgrade"; Hide = $false; SquadRc = 0; NpxRc = 0; Fail = $false },
+            @{ Label = "npx squad-cli upgrade";   Hide = $true;  SquadRc = 0; NpxRc = 9; Fail = $true },
+            @{ Label = "npx squad-cli upgrade";   Hide = $true;  SquadRc = 0; NpxRc = 0; Fail = $false }
+        )
+        foreach ($case in $nativeCases) {
+            $nativeStub = $null
+            try {
+                $nativeStub = New-SquadCliStubEnvironment
+                Initialize-SquadCliStubRepository -Stub $nativeStub | Out-Null
+                if ($case.Hide) { Remove-Item -LiteralPath (Join-Path $nativeStub.BinDir "squad.cmd") -Force }
+                $agentFile = Join-Path $nativeStub.WorkDir ".github\agents\squad-aca.agent.md"
+                $r = Invoke-SquadCliCapture -Stub $nativeStub -ScriptPath $cliScript `
+                    -CliArguments @("upgrade") -SquadExitCode $case.SquadRc -NpxExitCode $case.NpxRc `
+                    -HideInstalledSquad:$case.Hide
+                $rc = if ($case.Hide) { $case.NpxRc } else { $case.SquadRc }
+                $upgradeCalls = if ($case.Hide) {
+                    @($r.NpxCalls | Where-Object { $_ -eq "-y @bradygaster/squad-cli@latest upgrade" })
+                } else {
+                    @($r.SquadCalls | Where-Object { $_ -eq "upgrade" })
+                }
+                $ranDependents = (Test-Path -LiteralPath $agentFile) -or ($r.StdOut -match "Azure auth")
+                $combined = "$($r.StdOut)`n$($r.StdErr)"
+                if ($case.Fail) {
+                    if ($upgradeCalls.Count -eq 1 -and $r.ExitCode -ne 0 -and -not $ranDependents -and
+                        $combined -match "upgrade" -and $combined -match "exit code $rc") {
+                        Add-Pass "squad-aca upgrade stops with a non-zero exit and an actionable error when $($case.Label) fails (exit $rc), before installing the agent or running doctor"
+                    } else {
+                        Add-Fail "squad-aca upgrade ignored a failing $($case.Label) (exit=$($r.ExitCode), calls=$($upgradeCalls.Count), agentInstalledOrDoctorRan=$ranDependents)"
+                    }
+                } else {
+                    if ($upgradeCalls.Count -eq 1 -and $r.ExitCode -eq 0 -and (Test-Path -LiteralPath $agentFile) -and $r.StdOut -match "Azure auth") {
+                        Add-Pass "squad-aca upgrade still installs the agent and runs doctor when $($case.Label) succeeds"
+                    } else {
+                        Add-Fail "squad-aca upgrade regressed on a successful $($case.Label) (exit=$($r.ExitCode), calls=$($upgradeCalls.Count), stderr=$($r.StdErr))"
+                    }
+                }
+            } finally {
+                if ($nativeStub) { Remove-SquadCliStubEnvironment -Stub $nativeStub }
+            }
+        }
+
+        $nativeStub = $null
+        try {
+            $nativeStub = New-SquadCliStubEnvironment
+            Initialize-SquadCliStubRepository -Stub $nativeStub | Out-Null
+            $r = Invoke-SquadCliCapture -Stub $nativeStub -ScriptPath $cliScript `
+                -CliArguments @("export", "state.json") -SquadExitCode 4
+            if ($r.ExitCode -ne 0 -and $r.StdOut -notmatch "Exported Squad state") {
+                Add-Pass "squad-aca export does not report success when 'squad export' fails"
+            } else {
+                Add-Fail "squad-aca export reported success after a failing 'squad export' (exit=$($r.ExitCode))"
+            }
+            Reset-SquadCliStubLog -Stub $nativeStub
+            $r = Invoke-SquadCliCapture -Stub $nativeStub -ScriptPath $cliScript `
+                -CliArguments @("import", "state.json") -SquadExitCode 4
+            $syncedAfterFailure = @($r.GhCalls | Where-Object { $_ -like "auth status*" }).Count -gt 0
+            if ($r.ExitCode -ne 0 -and -not $syncedAfterFailure) {
+                Add-Pass "squad-aca import does not sync local state after a failing 'squad import'"
+            } else {
+                Add-Fail "squad-aca import carried on after a failing 'squad import' (exit=$($r.ExitCode))"
+            }
+        } finally {
+            if ($nativeStub) { Remove-SquadCliStubEnvironment -Stub $nativeStub }
+        }
+
+        # deploy.ps1 runs from a mirror so nothing it writes lands in this checkout.
+        $deployScriptSource = Join-Path $RepoRoot "scripts\deploy.ps1"
+        foreach ($buildRc in @(5, 0)) {
+            $deployStub = $null
+            $previousSkip = $env:SQUAD_SKIP_TOKEN_CHECK
+            try {
+                $deployStub = New-SquadCliStubEnvironment
+                $mirror = Join-Path $deployStub.Root "deploy-mirror"
+                foreach ($dir in @("scripts", "worker", "config")) { New-Item -ItemType Directory -Force -Path (Join-Path $mirror $dir) | Out-Null }
+                Copy-Item -LiteralPath $deployScriptSource -Destination (Join-Path $mirror "scripts\deploy.ps1")
+                Set-Content -LiteralPath (Join-Path $mirror "worker\Dockerfile") -Value "FROM scratch" -Encoding ascii
+                Set-Content -LiteralPath (Join-Path $mirror "worker\entrypoint.sh") -Value "#!/bin/sh" -Encoding ascii
+                Set-Content -LiteralPath (Join-Path $mirror "config\sandbox-classes.json") -Value "{}" -Encoding ascii
+                $env:SQUAD_SKIP_TOKEN_CHECK = "1"
+                $r = Invoke-SquadCliCapture -Stub $deployStub -ScriptPath (Join-Path $mirror "scripts\deploy.ps1") `
+                    -CliArguments @("-SubscriptionId", "00000000-0000-0000-0000-000000000000", "-Location", "centralus",
+                        "-ResourceGroupName", "rg-squad-stub", "-AcrName", "acrsquadstub", "-ImageTag", "stub",
+                        "-GitHubToken", "ghs-stub", "-CopilotGitHubToken", "ghs-stub", "-DefaultRepository", "octo/demo", "-DefaultRef", "main") `
+                    -AcrBuildExitCode $buildRc
+                $buildIndex = -1
+                for ($i = 0; $i -lt $r.AzCalls.Count; $i++) { if ($r.AzCalls[$i] -like "acr build*") { $buildIndex = $i; break } }
+                $afterBuild = if ($buildIndex -ge 0 -and $buildIndex -lt ($r.AzCalls.Count - 1)) { @($r.AzCalls[($buildIndex + 1)..($r.AzCalls.Count - 1)] | Where-Object { $_ }) } else { @() }
+                $combined = "$($r.StdOut)`n$($r.StdErr)"
+                if ($buildRc -ne 0) {
+                    if ($buildIndex -ge 0 -and $afterBuild.Count -eq 0 -and $r.ExitCode -ne 0 -and $combined -match "az acr build" -and $combined -match "exit code $buildRc") {
+                        Add-Pass "deploy.ps1 stops with an actionable error when 'az acr build' fails (exit $buildRc), before any later Azure call"
+                    } else {
+                        Add-Fail "deploy.ps1 ignored a failing 'az acr build' (exit=$($r.ExitCode), azCallsAfterBuild=$($afterBuild.Count) [$($afterBuild -join '; ')], buildCalled=$($buildIndex -ge 0))"
+                    }
+                } else {
+                    if ($buildIndex -ge 0 -and $afterBuild.Count -gt 0 -and $afterBuild[0] -like "account set --subscription*") {
+                        Add-Pass "deploy.ps1 continues to 'az account set' and the rest of the deploy when 'az acr build' succeeds"
+                    } else {
+                        Add-Fail "deploy.ps1 did not continue after a successful 'az acr build' (buildCalled=$($buildIndex -ge 0), next=$($afterBuild | Select-Object -First 1), stderr=$($r.StdErr))"
+                    }
+                }
+            } finally {
+                $env:SQUAD_SKIP_TOKEN_CHECK = $previousSkip
+                if ($null -eq $previousSkip) { Remove-Item Env:\SQUAD_SKIP_TOKEN_CHECK -ErrorAction SilentlyContinue }
+                if ($deployStub) { Remove-SquadCliStubEnvironment -Stub $deployStub }
+            }
+        }
+
         # doctor is not routed through the provider; assert it is still intact.
         Reset-SquadCliStubLog -Stub $stub
         $r = Invoke-SquadCliCapture -Stub $stub -ScriptPath $cliScript -CliArguments @("doctor")
@@ -4862,6 +5073,11 @@ if (-not (Test-Path $workerWorkflow)) {
     } else {
         Add-Fail "No CI job runs worker/tests/run-tests.sh; the policy enforcement suites would be developer-only"
     }
+    if ($wfText -match '(?m)docker build --file worker/Dockerfile --tag (\S+) \.\s*$' -and $wfText -match "bash worker/tests/image-smoke\.sh $([regex]::Escape($Matches[1]))") {
+        Add-Pass "CI builds worker/Dockerfile from the repository root and runs worker/tests/image-smoke.sh against that image, so an image regression fails before a deploy"
+    } else {
+        Add-Fail "No CI job builds worker/Dockerfile from the repository root and runs worker/tests/image-smoke.sh on the result; the image would first be built by a deploy"
+    }
 }
 foreach ($suite in @('worker\tests\test_agent_policy.sh', 'worker\tests\test_governance_guard.sh', 'worker\tests\test_squad_hub.sh')) {
     if (Test-Path (Join-Path $RepoRoot $suite)) {
@@ -6116,10 +6332,10 @@ if (-not (Test-Path $workerDockerfileLayout)) {
 } else {
     $dockerfileText = Get-Content -LiteralPath $workerDockerfileLayout -Raw
 
-    if ($dockerfileText -match '(?m)^ARG SQUAD_HUB_SPEC=squad-hub@0\.7\.2\r?$') {
-        Add-Pass "worker/Dockerfile's default SQUAD_HUB_SPEC is pinned to squad-hub@0.7.2"
+    if ($dockerfileText -match '(?m)^ARG SQUAD_HUB_SPEC=squad-hub@0\.7\.3\r?$') {
+        Add-Pass "worker/Dockerfile's default SQUAD_HUB_SPEC is pinned to squad-hub@0.7.3"
     } else {
-        Add-Fail "worker/Dockerfile's default SQUAD_HUB_SPEC is not pinned to squad-hub@0.7.2; it has drifted from the reviewed Hub release"
+        Add-Fail "worker/Dockerfile's default SQUAD_HUB_SPEC is not pinned to squad-hub@0.7.3; it has drifted from the reviewed Hub release"
     }
 
     if ($dockerfileText -match '@bradygaster/squad-cli@') {
@@ -6134,8 +6350,8 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     # is checked with `sha256sum -c` BEFORE `tar` touches it, nothing is piped
     # into a shell, and the extracted tree is root-owned with write bits
     # stripped.
-    $expectedSquadVersion = '1.0.1'
-    $expectedSquadSha256 = '283a1893be9ddad11056dcc8bd0673eff6b48a789bbf523b3f7ec31994d27ac7'
+    $expectedSquadVersion = '2.0.0'
+    $expectedSquadSha256 = 'fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f'
     if ($dockerfileText -match "(?m)^ARG SQUAD_VERSION=$([regex]::Escape($expectedSquadVersion))\s*$") {
         Add-Pass "worker/Dockerfile pins SQUAD_VERSION=$expectedSquadVersion"
     } else {
@@ -6148,10 +6364,10 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     }
     $sumIdx = $dockerfileText.IndexOf('sha256sum -c')
     $tarIdx = $dockerfileText.IndexOf('tar -xzf')
-    if ($sumIdx -ge 0 -and $tarIdx -gt $sumIdx -and $dockerfileText -match 'releases/download/v\$\{SQUAD_VERSION\}/squad-linux-x64\.tar\.gz') {
-        Add-Pass "worker/Dockerfile downloads the Squad release asset and verifies it with 'sha256sum -c' before extracting it"
+    if ($sumIdx -ge 0 -and $tarIdx -gt $sumIdx -and $dockerfileText -match 'https://github\.com/github/squad/releases/download/v\$\{SQUAD_VERSION\}/squad-linux-x64\.tar\.gz') {
+        Add-Pass "worker/Dockerfile downloads the Squad release asset from github/squad and verifies it with 'sha256sum -c' before extracting it"
     } else {
-        Add-Fail "worker/Dockerfile must download squad-linux-x64.tar.gz from the v`${SQUAD_VERSION} release and run 'sha256sum -c' BEFORE 'tar -xzf' (issue #148)"
+        Add-Fail "worker/Dockerfile must download squad-linux-x64.tar.gz from the github/squad v`${SQUAD_VERSION} release (bradygaster/squad asset URLs are gone, issue #163) and run 'sha256sum -c' BEFORE 'tar -xzf' (issue #148)"
     }
     $shellPipes = @([regex]::Matches($dockerfileText, '(?m)^.*\|\s*(ba|da)?sh\b.*$') | ForEach-Object { $_.Value } | Where-Object { $_ -notmatch 'InstallAzureCLIDeb \| bash' })
     if ($shellPipes.Count -eq 0) {
@@ -6170,10 +6386,10 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     # this assertion exists so that a future squad-cli/squad-hub bump cannot
     # accidentally also bump this pin without a fresh compatibility check, not
     # to force it to change here.
-    if ($dockerfileText -match '@github/copilot@1\.0\.69-2') {
-        Add-Pass "worker/Dockerfile installs @github/copilot@1.0.69-2, unchanged by the squad-cli/squad-hub bump in issue #114"
+    if ($dockerfileText -match '@github/copilot@1\.0\.116\b(?![-.\w])') {
+        Add-Pass "worker/Dockerfile installs @github/copilot@1.0.116, unchanged by the squad-cli/squad-hub bump in issue #114"
     } else {
-        Add-Fail "worker/Dockerfile does not install @github/copilot@1.0.69-2; this pin is independent of issue #114's squad-cli/squad-hub bump and should not have moved alongside it"
+        Add-Fail "worker/Dockerfile does not install @github/copilot@1.0.116; this pin is independent of issue #114's squad-cli/squad-hub bump and should not have moved alongside it"
     }
 }
 
@@ -6184,6 +6400,102 @@ if ((Test-Path $gitattributesPath) -and ((Get-Content -LiteralPath $gitattribute
     Add-Pass ".gitattributes pins .squad/casting/*.json to LF, so a Windows checkout keeps the bytes the Squad 1.0 commit manifest hashes"
 } else {
     Add-Fail ".gitattributes must contain '.squad/casting/*.json text eol=lf' (issue #148): a CRLF checkout fails squad health against the casting commit manifest"
+}
+
+# ---------------------------------------------------------------------------
+# Dependency pins: Actions refs, Dependabot config, OpenTelemetry lock
+# ---------------------------------------------------------------------------
+# Static checks only: they prove the committed definitions cannot drift to a
+# mutable ref or a public-registry URL, not that a published image installs
+# them (no image has been built from this tree).
+Write-Section "Dependency pins (Actions refs, Dependabot, OpenTelemetry lock)"
+
+$workflowDir = Join-Path $repoRoot '.github/workflows'
+$unpinnedUses = @()
+$usesCount = 0
+foreach ($wf in @(Get-ChildItem -LiteralPath $workflowDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.yml', '.yaml' })) {
+    foreach ($line in (Get-Content -LiteralPath $wf.FullName)) {
+        if ($line -match '^\s*(?:-\s+)?uses:\s*(\S+)(.*)$') {
+            $ref = $Matches[1]; $rest = $Matches[2]
+            if ($ref.StartsWith('./')) { continue }
+            $usesCount++
+            if ($ref -notmatch '^[\w.-]+/[\w./-]+@[0-9a-f]{40}$' -or $rest -notmatch '^\s+#\s*v\d+(\.\d+)*') {
+                $unpinnedUses += "$($wf.Name): $($line.Trim())"
+            }
+        }
+    }
+}
+if ($usesCount -ge 20 -and $unpinnedUses.Count -eq 0) {
+    Add-Pass "every one of the $usesCount third-party 'uses:' refs in .github/workflows is a full 40-hex commit SHA with a '# vX.Y.Z' release comment"
+} else {
+    Add-Fail "workflow 'uses:' refs must be 40-hex commit SHAs with a '# vX.Y.Z' comment (found $usesCount refs): $($unpinnedUses -join ' | ')"
+}
+
+$workflowAll = (Get-ChildItem -LiteralPath $workflowDir -File -Filter '*.yml' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+$expectedActionPins = @(
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
+    'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0',
+    'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0'
+)
+$missingActionPins = @($expectedActionPins | Where-Object { -not $workflowAll.Contains($_) })
+$staleActionRefs = @([regex]::Matches($workflowAll, 'actions/(checkout|github-script)@(?!3d3c42e5aac5ba805825da76410c181273ba90b1|3a2844b7e9c422d3c10d287c895573f7108da1b3)\S+') | ForEach-Object { $_.Value })
+if ($missingActionPins.Count -eq 0 -and $staleActionRefs.Count -eq 0) {
+    Add-Pass "actions/checkout, actions/github-script and azure/login each resolve to exactly one reviewed commit SHA across all workflows"
+} else {
+    Add-Fail "workflow Actions pins drifted from the reviewed SHAs (missing: $($missingActionPins -join ', '); stale: $($staleActionRefs -join ', '))"
+}
+
+$dependabotPath = Join-Path $repoRoot '.github/dependabot.yml'
+if (Test-Path -LiteralPath $dependabotPath) {
+    $dependabotText = Get-Content -LiteralPath $dependabotPath -Raw
+    $dependabotEcosystems = @([regex]::Matches($dependabotText, '(?m)^\s*-\s*package-ecosystem:\s*"?([\w-]+)"?') | ForEach-Object { $_.Groups[1].Value })
+    $dependabotDirs = @([regex]::Matches($dependabotText, '(?m)^\s*directory:\s*"?([^"\s#]+)"?') | ForEach-Object { $_.Groups[1].Value })
+    $wantedEcosystems = @('github-actions', 'nuget', 'dotnet-sdk')
+    $missingEcosystems = @($wantedEcosystems | Where-Object { $dependabotEcosystems -notcontains $_ })
+    if ($dependabotText -match '(?m)^version:\s*2\s*$' -and $dependabotText -match '(?m)^updates:' -and $missingEcosystems.Count -eq 0 -and $dependabotEcosystems.Count -eq $dependabotDirs.Count -and $dependabotText -notmatch 'registry\.npmjs\.org') {
+        Add-Pass ".github/dependabot.yml is version 2 and covers github-actions, nuget and dotnet-sdk, each update with a directory and no public npm registry URL"
+    } else {
+        Add-Fail ".github/dependabot.yml must be version 2 with github-actions, nuget and dotnet-sdk updates (missing: $($missingEcosystems -join ', ')) and no registry.npmjs.org"
+    }
+} else {
+    Add-Fail ".github/dependabot.yml is missing"
+}
+
+$telemetryDir = Join-Path $repoRoot 'worker/telemetry'
+$telemetryPkgPath = Join-Path $telemetryDir 'package.json'
+$telemetryLockPath = Join-Path $telemetryDir 'package-lock.json'
+if ((Test-Path -LiteralPath $telemetryPkgPath) -and (Test-Path -LiteralPath $telemetryLockPath)) {
+    $telemetryPkg = Get-Content -LiteralPath $telemetryPkgPath -Raw | ConvertFrom-Json
+    $telemetryLockRaw = Get-Content -LiteralPath $telemetryLockPath -Raw
+    # The root package's key is "", which ConvertFrom-Json rejects without
+    # -AsHashtable (PowerShell 6+ only; this script still runs under 5.1), so
+    # it is renamed before parsing and excluded below.
+    $telemetryLock = ($telemetryLockRaw -replace '("packages"\s*:\s*\{\s*)""(\s*:)', '$1"<root>"$2') | ConvertFrom-Json
+    $depProps = @($telemetryPkg.dependencies.PSObject.Properties)
+    $rangeDeps = @($depProps | Where-Object { $_.Value -notmatch '^\d+\.\d+\.\d+$' })
+    $lockEntries = @($telemetryLock.packages.PSObject.Properties | Where-Object { $_.Name -ne '<root>' })
+    $withResolved = @($lockEntries | Where-Object { $_.Value.PSObject.Properties.Name -contains 'resolved' } | ForEach-Object { $_.Name })
+    $weakIntegrity = @($lockEntries | Where-Object { $_.Value.integrity -notmatch '^sha512-[A-Za-z0-9+/]{86}==$' } | ForEach-Object { $_.Name })
+    $registryHosts = @([regex]::Matches($telemetryLockRaw, 'https?://[^"\s]*(registry|packagefeed|/-/|\.tgz)[^"\s]*') | ForEach-Object { $_.Value })
+    if ($depProps.Count -ge 5 -and $rangeDeps.Count -eq 0 -and $lockEntries.Count -ge 50 -and $withResolved.Count -eq 0 -and $weakIntegrity.Count -eq 0 -and $registryHosts.Count -eq 0) {
+        Add-Pass "worker/telemetry pins $($depProps.Count) exact OpenTelemetry packages; its lock is registry-neutral (no 'resolved' URL in any of $($lockEntries.Count) entries) and every entry carries a sha512 integrity hash, so each environment installs the same bytes from its own configured registry"
+    } else {
+        Add-Fail "worker/telemetry must pin exact versions (non-exact: $($rangeDeps.Name -join ', ')) and keep a registry-neutral lock with sha512 integrity on every entry (entries with 'resolved': $($withResolved -join ', '); non-sha512 integrity: $($weakIntegrity -join ', '); registry URLs in lock: $($registryHosts -join ', '))"
+    }
+} else {
+    Add-Fail "worker/telemetry/package.json and package-lock.json are missing; the telemetry smoke would have to resolve packages at run time"
+}
+
+if ($dockerfileText -match '(?m)^COPY --chown=root:root worker/telemetry/package\.json worker/telemetry/package-lock\.json /usr/local/lib/squad-on-aca/telemetry/\r?$') {
+    Add-Pass "worker/Dockerfile ships the telemetry lock root-owned (read-only under the chmod -R a-w pass) for the telemetry smoke's 'npm ci'"
+} else {
+    Add-Fail "worker/Dockerfile must COPY worker/telemetry/package.json and package-lock.json to /usr/local/lib/squad-on-aca/telemetry/ with --chown=root:root"
+}
+$entrypointText = Get-Content -LiteralPath (Join-Path $repoRoot 'worker/entrypoint.sh') -Raw
+if ($entrypointText -match 'npm ci --ignore-scripts' -and $entrypointText -notmatch 'npm install --no-save|npm init -y') {
+    Add-Pass "worker/entrypoint.sh telemetry-smoke installs with 'npm ci' from the committed lock, not a run-time 'npm install'"
+} else {
+    Add-Fail "worker/entrypoint.sh telemetry-smoke must use 'npm ci --ignore-scripts' from the committed lock and must not 'npm install' or 'npm init' at run time"
 }
 
 # ---------------------------------------------------------------------------

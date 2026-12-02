@@ -1,6 +1,12 @@
 name: Worker Tests
 
 on:
+  schedule:
+    # Weekly, independent of changes: the .NET gate runs `dotnet list package
+    # --vulnerable/--deprecated` (scripts/validate.ps1 -RunDotnet), so a new
+    # advisory against a pinned package fails here instead of waiting for a PR.
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'worker/**'
@@ -13,9 +19,11 @@ on:
       - '.squad/routing.md'
       - '.squad/ralph-instructions.md'
       - '.squad/agents/*/charter.md'
-      - '.squad/templates/after-agent-reference.md'
+      - '.squad/templates/**'
       - '.github/agents/squad.agent.md'
-      - '.github/workflows/worker-tests.yml'
+      - '.github/skills/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/**'
   push:
     branches: [main]
     paths:
@@ -29,9 +37,11 @@ on:
       - '.squad/routing.md'
       - '.squad/ralph-instructions.md'
       - '.squad/agents/*/charter.md'
-      - '.squad/templates/after-agent-reference.md'
+      - '.squad/templates/**'
       - '.github/agents/squad.agent.md'
-      - '.github/workflows/worker-tests.yml'
+      - '.github/skills/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/**'
 
 jobs:
   worker-tests:
@@ -44,10 +54,10 @@ jobs:
     # absorb normal runner variance, but a hang now fails in minutes, not hours.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
@@ -68,7 +78,7 @@ jobs:
           sum="$(sed -n 's/^ARG SQUAD_SHA256=//p' worker/Dockerfile | head -n 1)"
           [[ -n "$ver" && "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::worker/Dockerfile has no SQUAD_VERSION/SQUAD_SHA256 ARG"; exit 1; }
           tarball="$RUNNER_TEMP/squad-linux-x64.tar.gz"
-          curl -fsSL --retry 5 --retry-delay 5 -o "$tarball" "https://github.com/bradygaster/squad/releases/download/v${ver}/squad-linux-x64.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$tarball" "https://github.com/github/squad/releases/download/v${ver}/squad-linux-x64.tar.gz"
           echo "${sum}  ${tarball}" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/squad"
           tar -xzf "$tarball" -C "$RUNNER_TEMP/squad" --strip-components=1
@@ -185,7 +195,7 @@ jobs:
 
       - name: Upload failure summary artifact (issue #144)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: worker-tests-failure-summary
           path: |
@@ -193,6 +203,28 @@ jobs:
             run-tests.out
           if-no-files-found: ignore
           retention-days: 14
+
+  worker-image:
+    # Before this job the image was first built by `az acr build` inside a
+    # deploy, so a Dockerfile, pin or lockfile regression surfaced only in
+    # Azure. This builds worker/Dockerfile from the repository root (the same
+    # context scripts/deploy.ps1 uses) on a GitHub-hosted runner with the
+    # image's default package sources, then smoke-tests the result without
+    # Azure or credentials: the pinned Squad, Copilot and squad-hub versions,
+    # read-only shipped files, and the telemetry smoke end to end (`npm ci` of
+    # the committed lock, then entrypoint.sh's own script) against a local
+    # OTLP/HTTP receiver. See worker/tests/image-smoke.sh.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build worker/Dockerfile (context = repository root, as deploy.ps1 builds it)
+        run: docker build --file worker/Dockerfile --tag squad-worker:ci .
+
+      - name: Smoke-test the built image (worker/tests/image-smoke.sh)
+        timeout-minutes: 10
+        run: bash worker/tests/image-smoke.sh squad-worker:ci
 
   powershell-validation:
     # scripts/validate.ps1 is the repo's static gate: PowerShell parse, worker
@@ -212,7 +244,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Show PowerShell version (pre-installed, not downloaded)
         run: $PSVersionTable.PSVersion.ToString()
@@ -231,9 +263,9 @@ jobs:
         run: python -m pip install --quiet pyyaml
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '9.0.x'
+          global-json-file: aspire/global.json
 
       - name: Run static validation (scripts/validate.ps1, .NET gate strict)
         run: ./scripts/validate.ps1 -RunDotnet

@@ -1,5 +1,6 @@
-FROM node:24-bookworm-slim
-
+# Digest-pinned so a rebuild cannot silently change the base; Dependabot (docker
+# ecosystem, .github/dependabot.yml) proposes the next digest for review.
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 ENV DEBIAN_FRONTEND=noninteractive \
     CI=true \
     COPILOT_AUTO_UPDATE=false \
@@ -19,7 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # attaches to a hub is the normal case, and it must keep building and running
 # when squad-hub is unavailable, unpublished, or simply unwanted. So:
 #
-#   SQUAD_HUB_SPEC=squad-hub@0.7.2  (default) install the pinned npm version
+#   SQUAD_HUB_SPEC=squad-hub@0.7.3  (default) install the pinned npm version
 #   SQUAD_HUB_SPEC=none                       do not install it at all
 #   SQUAD_HUB_SPEC=github:owner/repo#<sha>    install from an immutable git ref
 #
@@ -52,14 +53,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # card itself (#144). None of that is a worker-side behaviour change -- it is
 # the hub becoming usable for the two modes (`watch`/`loop`) that this image
 # can only ever supervise, never hand a single session to.
-ARG SQUAD_HUB_SPEC=squad-hub@0.7.2
+ARG SQUAD_HUB_SPEC=squad-hub@0.7.3
 
-# Squad itself (issue #148). Installed from the official upstream GitHub
-# release, NOT from npm: 1.0.1 is not available through the Microsoft npm
-# proxy, and the standalone bundle is what upstream's own 1.0.1 activation
-# installs. The bundle carries the real @bradygaster/squad-cli and
-# @bradygaster/squad-sdk 1.0.1 packages (built from source by upstream CI)
-# plus its own Node runtime, under app/node_modules and runtime/.
+# Squad itself (issues #148, #163). Installed from the official upstream GitHub
+# release, NOT from npm: the release is not available through the Microsoft npm
+# proxy, and the standalone bundle is what upstream's own activation
+# installs. The upstream repository moved from bradygaster/squad to
+# github/squad; the old v1.0.1 asset URL now returns 404, so the bundle is
+# downloaded from github/squad. The bundle carries the real
+# @bradygaster/squad-cli and @bradygaster/squad-sdk 2.0.0 packages (built from
+# source by upstream CI) plus its own Node runtime (22.23.4 for 2.0.0), under
+# app/node_modules and runtime/.
 #
 # SUPPLY CHAIN. SQUAD_SHA256 is the value published in the release's
 # SHA256SUMS.txt for squad-linux-x64.tar.gz, pinned here so the build never
@@ -76,8 +80,8 @@ ARG SQUAD_HUB_SPEC=squad-hub@0.7.2
 # SAME checksum-verified bundle so the real-SDK tests
 # (test_memory_audit_pin_publication.sh, test_memory_audit_pin_rotation.sh)
 # exercise exactly the squad-sdk this image ships.
-ARG SQUAD_VERSION=1.0.1
-ARG SQUAD_SHA256=283a1893be9ddad11056dcc8bd0673eff6b48a789bbf523b3f7ec31994d27ac7
+ARG SQUAD_VERSION=2.0.0
+ARG SQUAD_SHA256=fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git gnupg openssh-client \
@@ -90,15 +94,16 @@ RUN apt-get update \
     && curl -sL https://aka.ms/InstallAzureCLIDeb | bash \
     && npm config set fetch-retries 5 \
     && npm config set fetch-retry-maxtimeout 120000 \
-    # Copilot CLI is pinned independently of the Squad bump. Brian verified
-    # @github/copilot@1.0.69-2 directly against Squad 0.13.1's DEFAULT models
-    # (gpt-5.6-terra, gpt-5.6-luna, claude-sonnet-5 all answered) -- see issue
-    # #114 -- and Squad 1.0.1 documents no newer minimum (issue #148). It is
-    # NOT bumped alongside Squad/squad-hub: nothing about those pins forces a
-    # Copilot CLI version, and re-verifying compatibility is the cost of
-    # changing this pin, not a side effect of changing the others. Squad
-    # itself is no longer an npm install; see the release-bundle RUN below.
-    && npm install -g @github/copilot@1.0.69-2 \
+    # Copilot CLI is pinned independently of the Squad bump. 1.0.116 is the
+    # latest stable on the approved package feed; the permission semantics
+    # worker/lib/agent-policy.js relies on (deny beats every allow including
+    # --allow-all-tools, --allow-all-tools kept for non-interactive runs, no
+    # extra permission flags) were re-read from `copilot help permissions` of
+    # 1.0.116 against the previously reviewed 1.0.69-2 -- see issue #163. It
+    # is re-verified when this pin changes, not as a side effect of changing
+    # Squad/squad-hub. Squad itself is no longer an npm install; see the
+    # release-bundle RUN below.
+    && npm install -g @github/copilot@1.0.116 \
     # Record what was asked for, so a running container can be ASKED which
     # squad-hub it has rather than guessed at -- including "none".
     && printf '%s\n' "$SQUAD_HUB_SPEC" > /etc/squad-hub-spec \
@@ -170,7 +175,7 @@ RUN apt-get update \
 RUN set -eu \
     && squad_tar="/tmp/squad-linux-x64.tar.gz" \
     && curl -fsSL --retry 5 --retry-delay 5 -o "$squad_tar" \
-         "https://github.com/bradygaster/squad/releases/download/v${SQUAD_VERSION}/squad-linux-x64.tar.gz" \
+         "https://github.com/github/squad/releases/download/v${SQUAD_VERSION}/squad-linux-x64.tar.gz" \
     && echo "${SQUAD_SHA256}  ${squad_tar}" | sha256sum -c - \
     && mkdir -p "/opt/squad-${SQUAD_VERSION}" \
     && tar -xzf "$squad_tar" -C "/opt/squad-${SQUAD_VERSION}" --strip-components=1 --no-same-owner \
@@ -235,6 +240,7 @@ RUN set -eu \
 # bit under both destinations.
 COPY --chown=root:root worker/entrypoint.sh /usr/local/bin/squad-on-aca
 COPY --chown=root:root worker/squad-agent worker/lib/squad-capability-preflight.sh worker/lib/squad-token-preflight.sh worker/lib/squad-credentials.sh worker/lib/squad-push.sh worker/lib/squad-pr-content.sh worker/lib/squad-signal-forwarding.sh worker/lib/squad-deadline.sh worker/lib/squad-git-credential-helper.sh worker/lib/parse-capabilities.js worker/lib/locate-manifest.js worker/lib/resolve-capability-route.js worker/lib/dispatch-decision.js worker/lib/dispatch-lease.js worker/lib/dispatch-inputs.js worker/lib/squad-dispatch.js worker/lib/ralph-dispatch.sh worker/lib/aca-job-rest.sh worker/lib/aca-job-rest.js worker/lib/git-checkout.sh worker/lib/agent-policy.js worker/lib/squad-policy.sh worker/lib/squad-hub.sh worker/lib/proc-isolation-probe.sh config/sandbox-classes.json /usr/local/lib/squad-on-aca/
+COPY --chown=root:root worker/telemetry/package.json worker/telemetry/package-lock.json /usr/local/lib/squad-on-aca/telemetry/
 RUN sed -i 's/\r$//' /usr/local/bin/squad-on-aca /usr/local/lib/squad-on-aca/squad-agent /usr/local/lib/squad-on-aca/squad-capability-preflight.sh /usr/local/lib/squad-on-aca/squad-token-preflight.sh /usr/local/lib/squad-on-aca/squad-credentials.sh /usr/local/lib/squad-on-aca/squad-push.sh /usr/local/lib/squad-on-aca/squad-pr-content.sh /usr/local/lib/squad-on-aca/squad-signal-forwarding.sh /usr/local/lib/squad-on-aca/squad-deadline.sh /usr/local/lib/squad-on-aca/squad-git-credential-helper.sh /usr/local/lib/squad-on-aca/ralph-dispatch.sh /usr/local/lib/squad-on-aca/aca-job-rest.sh /usr/local/lib/squad-on-aca/git-checkout.sh /usr/local/lib/squad-on-aca/squad-policy.sh /usr/local/lib/squad-on-aca/squad-hub.sh /usr/local/lib/squad-on-aca/proc-isolation-probe.sh \
     && chmod +x /usr/local/bin/squad-on-aca /usr/local/lib/squad-on-aca/squad-agent /usr/local/lib/squad-on-aca/squad-capability-preflight.sh /usr/local/lib/squad-on-aca/squad-token-preflight.sh /usr/local/lib/squad-on-aca/squad-git-credential-helper.sh /usr/local/lib/squad-on-aca/proc-isolation-probe.sh \
     # F1 fix, continued: strip every write bit under both destinations, for
