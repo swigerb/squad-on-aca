@@ -5060,6 +5060,11 @@ if (-not (Test-Path $workerWorkflow)) {
     } else {
         Add-Fail "No CI job runs worker/tests/run-tests.sh; the policy enforcement suites would be developer-only"
     }
+    if ($wfText -match '(?m)docker build --file worker/Dockerfile --tag (\S+) \.\s*$' -and $wfText -match "bash worker/tests/image-smoke\.sh $([regex]::Escape($Matches[1]))") {
+        Add-Pass "CI builds worker/Dockerfile from the repository root and runs worker/tests/image-smoke.sh against that image, so an image regression fails before a deploy"
+    } else {
+        Add-Fail "No CI job builds worker/Dockerfile from the repository root and runs worker/tests/image-smoke.sh on the result; the image would first be built by a deploy"
+    }
 }
 foreach ($suite in @('worker\tests\test_agent_policy.sh', 'worker\tests\test_governance_guard.sh', 'worker\tests\test_squad_hub.sh')) {
     if (Test-Path (Join-Path $RepoRoot $suite)) {
@@ -6452,13 +6457,14 @@ if ((Test-Path -LiteralPath $telemetryPkgPath) -and (Test-Path -LiteralPath $tel
     $telemetryLock = $telemetryLockRaw | ConvertFrom-Json -AsHashtable
     $depProps = @($telemetryPkg.dependencies.PSObject.Properties)
     $rangeDeps = @($depProps | Where-Object { $_.Value -notmatch '^\d+\.\d+\.\d+$' })
-    $lockUrls = @([regex]::Matches($telemetryLockRaw, '"resolved":\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-    $badUrls = @($lockUrls | Where-Object { $_ -notmatch '^https://packagefeedproxy\.microsoft\.io/npm/' })
-    $noIntegrity = @($telemetryLock.packages.GetEnumerator() | Where-Object { $_.Key -ne '' -and -not $_.Value.integrity })
-    if ($depProps.Count -ge 5 -and $rangeDeps.Count -eq 0 -and $lockUrls.Count -ge 50 -and $badUrls.Count -eq 0 -and $noIntegrity.Count -eq 0 -and $telemetryLockRaw -notmatch 'registry\.npmjs\.org') {
-        Add-Pass "worker/telemetry pins $($depProps.Count) exact OpenTelemetry packages; its lock resolves all $($lockUrls.Count) tarballs from https://packagefeedproxy.microsoft.io/npm/ with an integrity hash each, and never from registry.npmjs.org"
+    $lockEntries = @($telemetryLock.packages.GetEnumerator() | Where-Object { $_.Key -ne '' })
+    $withResolved = @($lockEntries | Where-Object { $_.Value.ContainsKey('resolved') } | ForEach-Object { $_.Key })
+    $weakIntegrity = @($lockEntries | Where-Object { $_.Value.integrity -notmatch '^sha512-[A-Za-z0-9+/]{86}==$' } | ForEach-Object { $_.Key })
+    $registryHosts = @([regex]::Matches($telemetryLockRaw, 'https?://[^"\s]*(registry|packagefeed|/-/|\.tgz)[^"\s]*') | ForEach-Object { $_.Value })
+    if ($depProps.Count -ge 5 -and $rangeDeps.Count -eq 0 -and $lockEntries.Count -ge 50 -and $withResolved.Count -eq 0 -and $weakIntegrity.Count -eq 0 -and $registryHosts.Count -eq 0) {
+        Add-Pass "worker/telemetry pins $($depProps.Count) exact OpenTelemetry packages; its lock is registry-neutral (no 'resolved' URL in any of $($lockEntries.Count) entries) and every entry carries a sha512 integrity hash, so each environment installs the same bytes from its own configured registry"
     } else {
-        Add-Fail "worker/telemetry must pin exact versions (non-exact: $($rangeDeps.Name -join ', ')) and lock every tarball to the approved proxy with an integrity hash (non-proxy URLs: $($badUrls.Count); missing integrity: $($noIntegrity.Count))"
+        Add-Fail "worker/telemetry must pin exact versions (non-exact: $($rangeDeps.Name -join ', ')) and keep a registry-neutral lock with sha512 integrity on every entry (entries with 'resolved': $($withResolved -join ', '); non-sha512 integrity: $($weakIntegrity -join ', '); registry URLs in lock: $($registryHosts -join ', '))"
     }
 } else {
     Add-Fail "worker/telemetry/package.json and package-lock.json are missing; the telemetry smoke would have to resolve packages at run time"

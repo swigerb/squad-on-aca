@@ -201,6 +201,10 @@ Use a checkout path that contains no digits when running redaction assertions.
 
 The `powershell-validation` job runs `scripts/validate.ps1` on `windows-latest`. The check is offline and uses pwsh 7 plus Git Bash preinstalled on the runner.
 
+## Worker image build in CI
+
+The `worker-image` job builds `worker/Dockerfile` on `ubuntu-latest` with the repository root as context (as `scripts/deploy.ps1` does) and runs `worker/tests/image-smoke.sh` against it. The smoke checks the pinned Squad, Copilot and squad-hub versions, the squad-hub `oneshot` and `hooks` verbs, `gh`/`az`/`git`, the runtime users, that every shipped script, catalog and telemetry lock is unwritable by `squad`, and the telemetry smoke end to end: `npm ci` of the committed lock as `squad`, then the script embedded in `worker/entrypoint.sh` exporting to a local OTLP/HTTP receiver that must receive authenticated traces, metrics and logs. It needs Docker, so it is not a `run-tests.sh` suite. Build images only on a runner or with `az acr build`, both of which use the image's default package sources.
+
 ## Static checklist
 
 - [ ] `.\scripts\validate.ps1` passes.
@@ -301,7 +305,7 @@ Check `worker/Dockerfile` pins:
 
 The Aspire Dashboard image is pinned to the exact tag `13.6.5`, identically in `scripts/deploy.ps1`, `aspire/Squad.Aca.AppHost/AppHost.cs` and `appsettings.json` (`validate.ps1` asserts the three agree and none floats). Bump all three together after checking the `dotnet/aspire-dashboard` tags on MCR.
 
-`validate.ps1` also has a "Dependency pins" section. It statically asserts that every `uses:` ref in `.github/workflows` is a 40-hex commit SHA with a `# vX.Y.Z` comment, that `actions/checkout`, `actions/github-script` and `azure/login` each resolve to one reviewed SHA, that `.github/dependabot.yml` is version 2 with `github-actions`, `nuget` and `dotnet-sdk` updates, and that `worker/telemetry/package.json` pins exact OpenTelemetry versions whose `package-lock.json` resolves only from `https://packagefeedproxy.microsoft.io/npm/` with integrity hashes. The telemetry smoke installs that lock with `npm ci --ignore-scripts`; it never resolves OpenTelemetry packages at run time. The lock is not Dependabot-managed because the hosted updater cannot reach the proxy: refresh it by hand through the proxy and re-run the smoke.
+`validate.ps1` also has a "Dependency pins" section. It statically asserts that every `uses:` ref in `.github/workflows` is a 40-hex commit SHA with a `# vX.Y.Z` comment, that `actions/checkout`, `actions/github-script` and `azure/login` each resolve to one reviewed SHA, that `.github/dependabot.yml` is version 2 with `github-actions`, `nuget` and `dotnet-sdk` updates, and that `worker/telemetry/package.json` pins exact OpenTelemetry versions whose `package-lock.json` is registry-neutral: no entry has a `resolved` URL, the lock contains no registry URL at all, and every entry carries a sha512 `integrity` hash. npm therefore fetches each pinned version from whichever registry the environment is configured for (a maintainer's proxy, or the image's default registry in CI, ACR Tasks and Azure Container Apps) and rejects any tarball whose hash differs. The telemetry smoke installs that lock with `npm ci --ignore-scripts`; it never resolves OpenTelemetry packages at run time. The lock is not Dependabot-managed because an update would rewrite it with registry-specific `resolved` URLs: refresh it by hand, strip `resolved`, keep sha512 integrity, and re-run the smoke.
 
 ## Optional .NET/Aspire validation
 

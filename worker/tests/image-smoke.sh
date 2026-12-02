@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Smoke-tests a BUILT worker image (worker/Dockerfile) with no Azure, no
+# credentials and no repository clone. CI builds the image on a GitHub-hosted
+# runner and runs this, so a broken image fails a pull request instead of the
+# first `az acr build` of a deploy. Not a run-tests.sh suite (no test_ prefix):
+# it needs Docker and a built image.
+#
+# Usage: worker/tests/image-smoke.sh <image-ref>
+set -euo pipefail
+
+image="${1:?usage: image-smoke.sh <image-ref>}"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+dockerfile="$repo_root/worker/Dockerfile"
+entrypoint="$repo_root/worker/entrypoint.sh"
+
+want_squad="$(sed -n 's/^ARG SQUAD_VERSION=//p' "$dockerfile" | head -n 1)"
+want_hub="$(sed -n 's/^ARG SQUAD_HUB_SPEC=//p' "$dockerfile" | head -n 1)"
+want_copilot="$(sed -n 's/.*npm install -g @github\/copilot@\([0-9][0-9.]*\).*/\1/p' "$dockerfile" | head -n 1)"
+if [[ -z "$want_squad" || -z "$want_hub" || -z "$want_copilot" ]]; then
+  echo "FAIL: could not read the Squad, squad-hub and Copilot pins from worker/Dockerfile"
+  exit 1
+fi
+
+work="$(mktemp -d)"
+collector_pid=""
+cleanup() {
+  [[ -n "$collector_pid" ]] && kill "$collector_pid" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fails=0
+check() {
+  local name="$1" out
+  shift
+  if out="$("$@" 2>&1)"; then
+    echo "PASS: $name"
+  else
+    echo "FAIL: $name"
+    printf '%s\n' "$out" | tail -n 40 | sed 's/^/    /'
+    fails=$((fails + 1))
+  fi
+}
+as_root() { docker run --rm --entrypoint bash "$image" -c "$1"; }
+as_squad() { docker run --rm --user squad --entrypoint bash "$image" -c "$1"; }
+
+check "squad --version is the pinned $want_squad" \
+  as_root "v=\$(squad --version | tr -d '[:space:]'); v=\${v#v}; echo \"squad --version: \$v\"; [ \"\$v\" = '$want_squad' ] && [ \"\$(readlink -f /opt/squad)\" = '/opt/squad-$want_squad' ]"
+
+check "@github/copilot $want_copilot is installed and runs for the squad user" \
+  as_squad "npm ls -g --depth=0 @github/copilot | grep -F '@github/copilot@$want_copilot' && copilot --version"
+
+check "squad-hub is $want_hub with the oneshot and hooks verbs" \
+  as_root "set -euo pipefail; [ \"\$(cat /etc/squad-hub-spec)\" = '$want_hub' ]; npm ls -g --depth=0 squad-hub | grep -F '$want_hub'; h=\$(squad-hub --help 2>&1 || true); grep -q 'squad-hub oneshot' <<<\"\$h\"; grep -q 'squad-hub hooks' <<<\"\$h\""
+
+check "gh, az and git run" \
+  as_root "set -e; gh --version; az version --output none; git --version"
+
+check "runtime users exist and the entrypoint runs as root before its own drop" \
+  as_root "set -euo pipefail; id squad; id squad-identity; ! id -nG squad-identity | tr ' ' '\n' | grep -qx squad; [ \"\$(id -u)\" = 0 ]; [ -x /usr/local/bin/squad-on-aca ]"
+
+check "every shipped script, catalog and telemetry lock is unwritable by the squad user" \
+  as_squad "set -e; n=0; for f in /usr/local/bin/squad-on-aca /usr/local/lib/squad-on-aca /usr/local/lib/squad-on-aca/* /usr/local/lib/squad-on-aca/telemetry/*; do n=\$((n+1)); if [ -w \"\$f\" ]; then echo \"writable: \$f\"; exit 1; fi; done; [ -f /usr/local/lib/squad-on-aca/sandbox-classes.json ]; echo \"checked \$n paths\""
+
+# The telemetry smoke, exactly as worker/entrypoint.sh runs it: the committed
+# lock through `npm ci` from the image's configured registry, then the
+# heredoc script itself, exporting to a local OTLP/HTTP receiver.
+sed -n "/cat > telemetry-smoke.mjs <<'NODE'/,/^NODE\$/p" "$entrypoint" | sed '1d;$d' > "$work/telemetry-smoke.mjs"
+if ! grep -q 'new NodeSDK' "$work/telemetry-smoke.mjs"; then
+  echo "FAIL: could not extract the telemetry-smoke script from worker/entrypoint.sh"
+  exit 1
+fi
+cat > "$work/collector.js" <<'NODE'
+const http = require('http');
+const fs = require('fs');
+const [port, out] = process.argv.slice(2);
+http.createServer((req, res) => {
+  let size = 0;
+  req.on('data', chunk => { size += chunk.length; });
+  req.on('end', () => {
+    fs.appendFileSync(out, `${req.method} ${req.url} ${req.headers['content-type'] || ''} key=${req.headers['x-otlp-api-key'] || ''} bytes=${size}\n`);
+    res.writeHead(200, { 'content-type': 'application/x-protobuf' });
+    res.end();
+  });
+}).listen(Number(port), '127.0.0.1');
+NODE
+port=4318
+node "$work/collector.js" "$port" "$work/received.log" &
+collector_pid=$!
+for _ in $(seq 1 50); do
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
+  sleep 0.1
+done
+chmod 0644 "$work/telemetry-smoke.mjs"
+
+telemetry_run() {
+  docker run --rm --user squad --network host \
+    -e ASPIRE_OTLP_HTTP_ENDPOINT="http://127.0.0.1:$port" \
+    -e OTEL_EXPORTER_OTLP_HEADERS="x-otlp-api-key=ci-image-smoke" \
+    -e SESSION_NAME=ci-image-smoke \
+    -v "$work/telemetry-smoke.mjs:/smoke/telemetry-smoke.mjs:ro" \
+    --entrypoint bash "$image" -c '
+      set -euo pipefail
+      cd "$(mktemp -d)"
+      cp /usr/local/lib/squad-on-aca/telemetry/package.json /usr/local/lib/squad-on-aca/telemetry/package-lock.json .
+      npm ci --ignore-scripts --no-audit --no-fund
+      cp /smoke/telemetry-smoke.mjs .
+      node telemetry-smoke.mjs'
+}
+check "telemetry-smoke installs the committed lock with npm ci and runs" telemetry_run
+
+received() {
+  cat "$work/received.log"
+  for path in /v1/traces /v1/metrics /v1/logs; do
+    grep -E "^POST $path application/x-protobuf key=ci-image-smoke bytes=[1-9]" "$work/received.log" >/dev/null \
+      || { echo "no authenticated protobuf POST to $path"; return 1; }
+  done
+}
+check "the OTLP receiver got traces, metrics and logs with the configured header" received
+sed 's/^/    received: /' "$work/received.log" 2>/dev/null || true
+
+if [[ "$fails" -ne 0 ]]; then
+  echo "Image smoke: $fails check(s) failed for $image"
+  exit 1
+fi
+echo "Image smoke: all checks passed for $image"

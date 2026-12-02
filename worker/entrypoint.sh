@@ -1235,8 +1235,10 @@ case "${SQUAD_MODE:-smoke}" in
     tmpdir="$(mktemp -d)"
     cd "$tmpdir"
     # The dependency tree is committed (worker/telemetry/package.json plus a
-    # package-lock.json whose every `resolved` URL is on the approved package
-    # feed) and shipped read-only in the image. `npm ci` installs exactly that
+    # registry-neutral package-lock.json: no `resolved` URLs, a sha512 integrity
+    # hash per package) and shipped read-only in the image. npm fetches each
+    # pinned version from the container's configured registry and rejects any
+    # tarball whose hash differs. `npm ci` installs exactly that
     # tree: no transitive package is resolved at run time, and a missing or
     # out-of-sync lock fails loudly instead of falling back to a fresh
     # resolution. The NodeSDK 0.30x line silently ignores the old

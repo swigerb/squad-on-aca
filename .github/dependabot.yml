@@ -25,11 +25,12 @@ updates:
     schedule:
       interval: weekly
 
-  # Deliberately NOT listed: worker/telemetry (npm). Its package-lock.json holds
-  # resolved URLs on the approved npm proxy (packagefeedproxy.microsoft.io/npm).
-  # Hosted-updater access to that proxy has not been verified, and the repository
-  # may use no other npm registry. It is refreshed through the proxy and checked
-  # by scripts/validate.ps1 ("Dependency pins" section).
+  # Deliberately NOT listed: worker/telemetry (npm). Its package-lock.json is
+  # registry-neutral (no `resolved` URLs, sha512 integrity per package) and is
+  # refreshed by hand through the maintainer's configured npm registry, then
+  # checked by scripts/validate.ps1 ("Dependency pins" section) and installed
+  # by the worker-image CI job. A Dependabot npm update would rewrite the lock
+  # with registry-specific `resolved` URLs.
 
   # worker/Dockerfile base image (digest-pinned). The Squad bundle, @github/copilot
   # and squad-hub pins are ARG/npm values Dependabot cannot see; they are asserted

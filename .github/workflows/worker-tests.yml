@@ -204,6 +204,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  worker-image:
+    # Before this job the image was first built by `az acr build` inside a
+    # deploy, so a Dockerfile, pin or lockfile regression surfaced only in
+    # Azure. This builds worker/Dockerfile from the repository root (the same
+    # context scripts/deploy.ps1 uses) on a GitHub-hosted runner with the
+    # image's default package sources, then smoke-tests the result without
+    # Azure or credentials: the pinned Squad, Copilot and squad-hub versions,
+    # read-only shipped files, and the telemetry smoke end to end (`npm ci` of
+    # the committed lock, then entrypoint.sh's own script) against a local
+    # OTLP/HTTP receiver. See worker/tests/image-smoke.sh.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build worker/Dockerfile (context = repository root, as deploy.ps1 builds it)
+        run: docker build --file worker/Dockerfile --tag squad-worker:ci .
+
+      - name: Smoke-test the built image (worker/tests/image-smoke.sh)
+        timeout-minutes: 10
+        run: bash worker/tests/image-smoke.sh squad-worker:ci
+
   powershell-validation:
     # scripts/validate.ps1 is the repo's static gate: PowerShell parse, worker
     # bash -n, secret scan, session-managed env parity, the sync-guard regression
