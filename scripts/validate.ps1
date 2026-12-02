@@ -1,15 +1,27 @@
-#requires -Version 5.1
+#requires -Version 7.2
+# Run with `pwsh -NoProfile -File scripts/validate.ps1`, not powershell.exe (issue #168).
+# Windows PowerShell 5.1 turns redirected native stderr into an ErrorRecord, so under
+# $ErrorActionPreference = "Stop" every `native 2>&1 | Out-Null` throws NativeCommandError.
+# #requires is checked at load, before the rest of the file is parsed; a $PSVersionTable
+# check further down would be preempted by any parse error from newer syntax. Section 1a
+# fails the run if this line is removed or lowered.
 <#
 .SYNOPSIS
     Local validation harness for Squad on ACA.
 
 .DESCRIPTION
+    Requires PowerShell 7.2+ (`pwsh`); Windows PowerShell 5.1 refuses to load it.
+
     This repository is script- and infrastructure-heavy, so there is no unit
     test project to run. validate.ps1 performs the checks that are practical to
     run locally and in CI without touching live Azure resources:
 
       1. PowerShell parse   - every scripts/*.ps1 is parsed with the PowerShell
                               language parser (syntax + tokenization).
+     1a. Host version guard - this file declares #requires -Version 7.2 (checked
+                              with the language parser) and, when
+                              powershell.exe is present, 5.1 really refuses it
+                              at load without running a single check.
       2. Bash syntax check  - `bash -n` on worker/entrypoint.sh and the
                               worker/lib/*.sh helpers when bash exists.
       3. Secret scan        - scans tracked docs/, scripts/, worker/, and
@@ -79,7 +91,7 @@ $script:Failures = @()
 $script:Passes = @()
 $script:Skips = @()
 
-# $IsWindows only exists in PowerShell 6+; this file also has to run under 5.1.
+# Platform probe shared with the scripts/ files that still run under Windows PowerShell 5.1.
 $IsWindowsHost = if ($null -ne $PSVersionTable.Platform) { $PSVersionTable.Platform -eq "Win32NT" } else { $true }
 
 function Write-Section($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
@@ -116,6 +128,69 @@ foreach ($file in $psFiles) {
         }
     } else {
         Add-Pass "$($file.Name) parsed clean"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 1a. Host version guard (issue #168)
+# ---------------------------------------------------------------------------
+# Under Windows PowerShell 5.1, `native 2>&1 | Out-Null` with
+# $ErrorActionPreference = "Stop" throws NativeCommandError mid-run (it aborted at
+# the logs exit-code check), so this file declares that it needs PowerShell 7.2+.
+# Two proofs. The language parser reads the declaration off this very file, so a
+# commented-out or relocated copy of the line does not count. And where
+# powershell.exe exists, 5.1 is actually launched on this file and has to refuse it
+# at load, before any check output, with the version-mismatch error.
+Write-Section "Host version guard (PowerShell 7.2+ required)"
+$hostGuardMinimum = [version]"7.2"
+$hostGuardTokens = $null
+$hostGuardErrors = $null
+$hostGuardAst = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$hostGuardTokens, [ref]$hostGuardErrors)
+$hostGuardDeclared = if ($hostGuardAst.ScriptRequirements) { $hostGuardAst.ScriptRequirements.RequiredPSVersion } else { $null }
+if ($hostGuardDeclared -and $hostGuardDeclared -ge $hostGuardMinimum) {
+    Add-Pass "validate.ps1 declares #requires -Version $hostGuardDeclared (minimum $hostGuardMinimum)"
+} else {
+    Add-Fail "validate.ps1 does not declare #requires -Version $hostGuardMinimum or higher (found '$hostGuardDeclared'): Windows PowerShell 5.1 would run it and abort mid-way with NativeCommandError (issue #168)"
+}
+
+$hostGuardWinPs = if ($env:SystemRoot) { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" } else { $null }
+if ($env:SQUAD_VALIDATE_HOST_GUARD_PROBE) {
+    # Only reachable when the guard above is gone and 5.1 ran this file anyway.
+    Add-Skip "Windows PowerShell 5.1 launch probe (this run is that probe; not nesting another)"
+} elseif (-not $hostGuardWinPs -or -not (Test-Path -LiteralPath $hostGuardWinPs)) {
+    Add-Skip "Windows PowerShell 5.1 launch probe (powershell.exe is not present on this machine)"
+} else {
+    $hostGuardStart = [System.Diagnostics.ProcessStartInfo]::new($hostGuardWinPs)
+    foreach ($hostGuardArg in @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)) {
+        $hostGuardStart.ArgumentList.Add($hostGuardArg)
+    }
+    $hostGuardStart.UseShellExecute = $false
+    $hostGuardStart.CreateNoWindow = $true
+    $hostGuardStart.RedirectStandardOutput = $true
+    $hostGuardStart.RedirectStandardError = $true
+    $hostGuardStart.Environment["SQUAD_VALIDATE_HOST_GUARD_PROBE"] = "1"
+    $hostGuardProc = [System.Diagnostics.Process]::Start($hostGuardStart)
+    $hostGuardOutTask = $hostGuardProc.StandardOutput.ReadToEndAsync()
+    $hostGuardErrTask = $hostGuardProc.StandardError.ReadToEndAsync()
+    # A working guard returns in about a second. If 5.1 is still running after 30s it
+    # got past load and is executing the checks, which is exactly the regression.
+    $hostGuardTimedOut = -not $hostGuardProc.WaitForExit(30000)
+    if ($hostGuardTimedOut) { $hostGuardProc.Kill($true); $hostGuardProc.WaitForExit() }
+    [void]$hostGuardOutTask.Wait(5000)
+    [void]$hostGuardErrTask.Wait(5000)
+    $hostGuardStdout = [string]$hostGuardOutTask.Result
+    $hostGuardOutput = ($hostGuardStdout + " " + [string]$hostGuardErrTask.Result) -replace '\s+', ' '
+    $hostGuardExit = if ($hostGuardTimedOut) { "timed out" } else { $hostGuardProc.ExitCode }
+    $hostGuardProc.Dispose()
+    $hostGuardRefused = $hostGuardOutput -replace ' ', '' -match 'ScriptRequiresUnmatchedPSVersion'
+    $hostGuardBodyRan = $hostGuardStdout -match '(?m)^=== |\[(PASS|FAIL|SKIP)\]'
+    if ($hostGuardOutput -match 'running scripts is disabled|PSSecurityException|UnauthorizedAccess') {
+        Add-Skip "Windows PowerShell 5.1 launch probe (an execution policy stops 5.1 before it reaches #requires)"
+    } elseif (-not $hostGuardTimedOut -and $hostGuardExit -ne 0 -and $hostGuardRefused -and -not $hostGuardBodyRan) {
+        Add-Pass "Windows PowerShell 5.1 refuses validate.ps1 at load (exit $hostGuardExit, ScriptRequiresUnmatchedPSVersion) before any check runs"
+    } else {
+        $hostGuardSnippet = $hostGuardOutput.Substring(0, [Math]::Min(300, $hostGuardOutput.Length))
+        Add-Fail "Windows PowerShell 5.1 did not refuse validate.ps1 at load (exit $hostGuardExit, refused=$hostGuardRefused, bodyRan=$hostGuardBodyRan): $hostGuardSnippet"
     }
 }
 

@@ -35,10 +35,10 @@ Remove local build output:
 Remove-Item -Recurse -Force aspire/Squad.Aca.AppHost/bin, aspire/Squad.Aca.AppHost/obj
 ```
 
-Validate:
+Validate (PowerShell 7.2+; run `validate.ps1` with `pwsh`, not Windows PowerShell 5.1):
 
 ```powershell
-.\scripts\validate.ps1 -RunDotnet
+pwsh -NoProfile -File .\scripts\validate.ps1 -RunDotnet
 ```
 
 ## 2. ACA Sandboxes (feature-flagged, preview)
@@ -59,7 +59,7 @@ To disable the plane for every operator, set the catalog back to provisional and
 ```powershell
 # config/sandbox-classes.json
 #   "provisional": true
-.\scripts\validate.ps1
+pwsh -NoProfile -File .\scripts\validate.ps1
 ```
 
 ### Clean up running sandboxes
@@ -184,7 +184,7 @@ Add Key Vault-backed secrets:
 Validate:
 
 ```powershell
-.\scripts\validate.ps1
+pwsh -NoProfile -File .\scripts\validate.ps1
 squad-aca doctor
 ```
 

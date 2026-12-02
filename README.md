@@ -59,7 +59,7 @@ The Squad team runs in ACA.
 
 - **Azure**: an Azure subscription and `az` CLI signed in (`az login`), with rights to create resource groups, ACR, Container Apps, managed identities, role assignments, Log Analytics, and optional Key Vault.
 - **GitHub**: `gh` CLI authenticated (`gh auth login`) and `gh auth setup-git` configured, plus a token valid for Copilot CLI headless auth. Use a separate `COPILOT_GITHUB_TOKEN` when your policy requires token separation.
-- **Local tooling**: PowerShell 5.1+ or PowerShell 7, Git, and Node.js/npm for the Squad and Copilot CLIs. `bash` is needed only for the worker entrypoint syntax check in `scripts/validate.ps1`.
+- **Local tooling**: PowerShell 5.1+ or PowerShell 7 for `squad-aca` and the deploy scripts, Git, and Node.js/npm for the Squad and Copilot CLIs. `scripts/validate.ps1` needs PowerShell 7.2+ (`pwsh`); Windows PowerShell 5.1 refuses to load it. `bash` is needed only for the worker entrypoint syntax check in `scripts/validate.ps1`.
 - **Telemetry**: the default OTLP sink is a standalone Aspire Dashboard running as a Container App. It uses browser-token UI auth and OTLP API-key auth. OTLP ports are internal to the ACA environment.
 - **Optional .NET/Aspire path**: the `aspire/` projects require the .NET 11 SDK (pinned in `aspire/global.json`) and a .NET 11 runtime. They are opt-in and not needed for the default ACA flow. See [aspire/README.md](aspire/README.md).
 
@@ -241,11 +241,11 @@ See [aspire/README.md](aspire/README.md), [docs/architecture.md](docs/architectu
 
 ## Validation
 
-Run the static validation gate before pushing:
+Run the static validation gate before pushing. It needs PowerShell 7.2+, so start it with `pwsh` (Windows PowerShell 5.1 stops at load with a version error):
 
 ```powershell
-.\scripts\validate.ps1            # offline checks plus dotnet build/test when an SDK is present
-.\scripts\validate.ps1 -RunDotnet # make a missing dotnet SDK a failure, not a skip
+pwsh -NoProfile -File .\scripts\validate.ps1            # offline checks plus dotnet build/test when an SDK is present
+pwsh -NoProfile -File .\scripts\validate.ps1 -RunDotnet # make a missing dotnet SDK a failure, not a skip
 ```
 
 Run the worker suite when `bash` and `node` are available:
