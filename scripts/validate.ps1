@@ -1,15 +1,27 @@
-#requires -Version 5.1
+#requires -Version 7.2
+# Run with `pwsh -NoProfile -File scripts/validate.ps1`, not powershell.exe (issue #168).
+# Windows PowerShell 5.1 turns redirected native stderr into an ErrorRecord, so under
+# $ErrorActionPreference = "Stop" every `native 2>&1 | Out-Null` throws NativeCommandError.
+# #requires is checked at load, before the rest of the file is parsed; a $PSVersionTable
+# check further down would be preempted by any parse error from newer syntax. Section 1a
+# fails the run if this line is removed or lowered.
 <#
 .SYNOPSIS
     Local validation harness for Squad on ACA.
 
 .DESCRIPTION
+    Requires PowerShell 7.2+ (`pwsh`); Windows PowerShell 5.1 refuses to load it.
+
     This repository is script- and infrastructure-heavy, so there is no unit
     test project to run. validate.ps1 performs the checks that are practical to
     run locally and in CI without touching live Azure resources:
 
       1. PowerShell parse   - every scripts/*.ps1 is parsed with the PowerShell
                               language parser (syntax + tokenization).
+     1a. Host version guard - this file declares #requires -Version 7.2 (checked
+                              with the language parser) and, when
+                              powershell.exe is present, 5.1 really refuses it
+                              at load without running a single check.
       2. Bash syntax check  - `bash -n` on worker/entrypoint.sh and the
                               worker/lib/*.sh helpers when bash exists.
       3. Secret scan        - scans tracked docs/, scripts/, worker/, and
@@ -79,7 +91,7 @@ $script:Failures = @()
 $script:Passes = @()
 $script:Skips = @()
 
-# $IsWindows only exists in PowerShell 6+; this file also has to run under 5.1.
+# Platform probe shared with the scripts/ files that still run under Windows PowerShell 5.1.
 $IsWindowsHost = if ($null -ne $PSVersionTable.Platform) { $PSVersionTable.Platform -eq "Win32NT" } else { $true }
 
 function Write-Section($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
@@ -116,6 +128,69 @@ foreach ($file in $psFiles) {
         }
     } else {
         Add-Pass "$($file.Name) parsed clean"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 1a. Host version guard (issue #168)
+# ---------------------------------------------------------------------------
+# Under Windows PowerShell 5.1, `native 2>&1 | Out-Null` with
+# $ErrorActionPreference = "Stop" throws NativeCommandError mid-run (it aborted at
+# the logs exit-code check), so this file declares that it needs PowerShell 7.2+.
+# Two proofs. The language parser reads the declaration off this very file, so a
+# commented-out or relocated copy of the line does not count. And where
+# powershell.exe exists, 5.1 is actually launched on this file and has to refuse it
+# at load, before any check output, with the version-mismatch error.
+Write-Section "Host version guard (PowerShell 7.2+ required)"
+$hostGuardMinimum = [version]"7.2"
+$hostGuardTokens = $null
+$hostGuardErrors = $null
+$hostGuardAst = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$hostGuardTokens, [ref]$hostGuardErrors)
+$hostGuardDeclared = if ($hostGuardAst.ScriptRequirements) { $hostGuardAst.ScriptRequirements.RequiredPSVersion } else { $null }
+if ($hostGuardDeclared -and $hostGuardDeclared -ge $hostGuardMinimum) {
+    Add-Pass "validate.ps1 declares #requires -Version $hostGuardDeclared (minimum $hostGuardMinimum)"
+} else {
+    Add-Fail "validate.ps1 does not declare #requires -Version $hostGuardMinimum or higher (found '$hostGuardDeclared'): Windows PowerShell 5.1 would run it and abort mid-way with NativeCommandError (issue #168)"
+}
+
+$hostGuardWinPs = if ($env:SystemRoot) { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" } else { $null }
+if ($env:SQUAD_VALIDATE_HOST_GUARD_PROBE) {
+    # Only reachable when the guard above is gone and 5.1 ran this file anyway.
+    Add-Skip "Windows PowerShell 5.1 launch probe (this run is that probe; not nesting another)"
+} elseif (-not $hostGuardWinPs -or -not (Test-Path -LiteralPath $hostGuardWinPs)) {
+    Add-Skip "Windows PowerShell 5.1 launch probe (powershell.exe is not present on this machine)"
+} else {
+    $hostGuardStart = [System.Diagnostics.ProcessStartInfo]::new($hostGuardWinPs)
+    foreach ($hostGuardArg in @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)) {
+        $hostGuardStart.ArgumentList.Add($hostGuardArg)
+    }
+    $hostGuardStart.UseShellExecute = $false
+    $hostGuardStart.CreateNoWindow = $true
+    $hostGuardStart.RedirectStandardOutput = $true
+    $hostGuardStart.RedirectStandardError = $true
+    $hostGuardStart.Environment["SQUAD_VALIDATE_HOST_GUARD_PROBE"] = "1"
+    $hostGuardProc = [System.Diagnostics.Process]::Start($hostGuardStart)
+    $hostGuardOutTask = $hostGuardProc.StandardOutput.ReadToEndAsync()
+    $hostGuardErrTask = $hostGuardProc.StandardError.ReadToEndAsync()
+    # A working guard returns in about a second. If 5.1 is still running after 30s it
+    # got past load and is executing the checks, which is exactly the regression.
+    $hostGuardTimedOut = -not $hostGuardProc.WaitForExit(30000)
+    if ($hostGuardTimedOut) { $hostGuardProc.Kill($true); $hostGuardProc.WaitForExit() }
+    [void]$hostGuardOutTask.Wait(5000)
+    [void]$hostGuardErrTask.Wait(5000)
+    $hostGuardStdout = [string]$hostGuardOutTask.Result
+    $hostGuardOutput = ($hostGuardStdout + " " + [string]$hostGuardErrTask.Result) -replace '\s+', ' '
+    $hostGuardExit = if ($hostGuardTimedOut) { "timed out" } else { $hostGuardProc.ExitCode }
+    $hostGuardProc.Dispose()
+    $hostGuardRefused = $hostGuardOutput -replace ' ', '' -match 'ScriptRequiresUnmatchedPSVersion'
+    $hostGuardBodyRan = $hostGuardStdout -match '(?m)^=== |\[(PASS|FAIL|SKIP)\]'
+    if ($hostGuardOutput -match 'running scripts is disabled|PSSecurityException|UnauthorizedAccess') {
+        Add-Skip "Windows PowerShell 5.1 launch probe (an execution policy stops 5.1 before it reaches #requires)"
+    } elseif (-not $hostGuardTimedOut -and $hostGuardExit -ne 0 -and $hostGuardRefused -and -not $hostGuardBodyRan) {
+        Add-Pass "Windows PowerShell 5.1 refuses validate.ps1 at load (exit $hostGuardExit, ScriptRequiresUnmatchedPSVersion) before any check runs"
+    } else {
+        $hostGuardSnippet = $hostGuardOutput.Substring(0, [Math]::Min(300, $hostGuardOutput.Length))
+        Add-Fail "Windows PowerShell 5.1 did not refuse validate.ps1 at load (exit $hostGuardExit, refused=$hostGuardRefused, bodyRan=$hostGuardBodyRan): $hostGuardSnippet"
     }
 }
 
@@ -6400,6 +6475,14 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     } else {
         Add-Fail "worker/Dockerfile pipes a download into a shell (issue #148 forbids curl | sh): $($shellPipes -join ' / ')"
     }
+    # Issue #159: the pinned base lags Debian security fixes, so the build must
+    # apply them -- right after the first `apt-get update`, before anything is
+    # installed on top.
+    if ($dockerfileText -match '(?m)^RUN apt-get update \\\r?\n\s+&& apt-get upgrade -y --no-install-recommends \\\r?\n\s+&& apt-get install ') {
+        Add-Pass "worker/Dockerfile applies Debian security updates (apt-get upgrade) before installing packages on the pinned base"
+    } else {
+        Add-Fail "worker/Dockerfile must run 'apt-get upgrade -y --no-install-recommends' immediately after its first 'apt-get update' (issue #159: the pinned node base lags Debian security fixes)"
+    }
     if ($dockerfileText -match 'chown -R root:root "/opt/squad-\$\{SQUAD_VERSION\}"' -and $dockerfileText -match 'chmod -R a-w "/opt/squad-\$\{SQUAD_VERSION\}"') {
         Add-Pass "worker/Dockerfile installs the Squad bundle root-owned with every write bit stripped"
     } else {
@@ -8898,6 +8981,32 @@ if ($kvRetry.Success) {
 } else {
     Add-Fail "the first key vault secret write does not retry; a fresh role assignment needs a moment and this would 403 on a timing race"
 }
+
+# Hub token advance-expiry warning (issue #174)
+Write-Section "Hub token expiry warning (#174)"
+. (Join-Path $RepoRoot "scripts\lib\hub-token-expiry.ps1")
+$hubNow = [datetime]::new(2026, 12, 20, 0, 0, 0, [System.DateTimeKind]::Utc)
+$hubCases = @(
+    @{ Name = "expiry 10 days out is inside the window and turns red"; Expires = "2026-12-30T00:00:00Z"; Want = "failed" },
+    @{ Name = "expiry exactly at the window edge (14 days) turns red"; Expires = "2027-01-03T00:00:00Z"; Want = "failed" },
+    @{ Name = "expiry 15 days out is outside the window and stays green"; Expires = "2027-01-04T00:00:00Z"; Want = "ok" },
+    @{ Name = "the real 2027-01-01T20:59:00Z expiry, 12 days out, is red"; Expires = "2027-01-01T20:59:00Z"; Want = "failed" },
+    @{ Name = "an already-expired token is red"; Expires = "2026-12-01T00:00:00Z"; Want = "failed" },
+    @{ Name = "an unreadable expiry is unknown, never ok"; Expires = "not-a-date"; Want = "unknown" }
+)
+foreach ($hubCase in $hubCases) {
+    $hubResult = Get-HubTokenExpiryStatus -ExpiresAt $hubCase.Expires -Now $hubNow
+    if ($hubResult.Status -eq $hubCase.Want) { Add-Pass "Hub token expiry: $($hubCase.Name)" }
+    else { Add-Fail "Hub token expiry: $($hubCase.Name) (got $($hubResult.Status), wanted $($hubCase.Want))" }
+}
+$hubUnset = Get-HubTokenExpiryStatus -Now ([datetime]::new(2027, 6, 1, 0, 0, 0, [System.DateTimeKind]::Utc))
+if ($hubUnset.Status -eq "unknown" -and $hubUnset.Detail -match '--hub-token-expires-at') { Add-Pass "Hub token expiry: no recorded expiry is unknown with the configure command, never a built-in date that turns red for every deployment" } else { Add-Fail "Hub token expiry: no recorded expiry was $($hubUnset.Status) ($($hubUnset.Detail))" }
+$hubWide = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "30" -Now $hubNow
+if ($hubWide.Status -eq "failed") { Add-Pass "Hub token expiry: a wider configured window turns the same expiry red" } else { Add-Fail "Hub token expiry: WarnDays=30 did not widen the window" }
+$hubBadDays = Get-HubTokenExpiryStatus -ExpiresAt "2027-01-04T00:00:00Z" -WarnDays "abc" -Now $hubNow
+if ($hubBadDays.Status -eq "unknown") { Add-Pass "Hub token expiry: a bad window value is unknown" } else { Add-Fail "Hub token expiry: a bad window value was $($hubBadDays.Status)" }
+$hubLibText = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot "scripts\lib\hub-token-expiry.ps1")
+if ($hubLibText -notmatch 'SQUAD_HUB_TOKEN\b(?!_)') { Add-Pass "Hub token expiry: the library never references the token variable" } else { Add-Fail "Hub token expiry: the library references SQUAD_HUB_TOKEN" }
 
 
 Write-Host ("  Passed: {0}" -f $script:Passes.Count) -ForegroundColor Green

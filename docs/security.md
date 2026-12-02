@@ -119,6 +119,30 @@ Please report privately:
 
 Do not open a public issue for a suspected vulnerability.
 
+## Worker image vulnerability scan (issue #159)
+
+Microsoft Defender for Containers may not report findings for this registry. In the reference deployment it was enabled with registry vulnerability assessment on, but Azure Resource Graph returned no container image assessments or sub-assessments. Scan the image you deploy explicitly, by digest, with an ACR Task, so the scan runs in Azure and pulls nothing to your machine. Save this as `task.yaml` in an empty directory:
+
+```yaml
+version: v1.1.0
+steps:
+  - cmd: {{.Run.Registry}}/squad-worker@sha256:<digest>
+    entryPoint: /bin/true
+  - cmd: aquasec/trivy:<version> image --scanners vuln --image-src docker --no-progress --format table --severity CRITICAL,HIGH {{.Run.Registry}}/squad-worker@sha256:<digest>
+    timeout: 2400
+```
+
+Run `az acr run -r <registry> -f task.yaml <that directory>`. The first step pulls the image onto the task host, and Trivy reads it from there. On Windows, the az log printer can fail on Trivy's table characters while the run itself succeeds. Fetch the raw log from the run's `listLogSasUrl` instead.
+
+The worker build runs `apt-get upgrade`, so a rebuild picks up Debian fixes that are not yet in the pinned base. The scan of the `033ba4d` worker found HIGH or CRITICAL findings that no image change here can fix:
+
+- Debian packages with no fixed version yet.
+- Python packages bundled inside the Azure CLI, fixed only by a newer CLI release.
+- `tar` bundled with the base image's npm.
+- `cross-spawn` inside the checksum-pinned Squad release bundle, an upstream dependency whose finding applies to Windows only.
+
+Track these upstream rather than patching the image by hand.
+
 ## Squad install supply chain (issue #148)
 
 The worker image installs Squad 2.0.0 from the official `github/squad` GitHub release, not from npm. `worker/Dockerfile` pins `SQUAD_VERSION` and `SQUAD_SHA256` (the value published in that release's `SHA256SUMS.txt` for `squad-linux-x64.tar.gz`), downloads the archive to a file, and verifies it with `sha256sum -c` before `tar` touches it, so a mismatch fails the build. Nothing is piped into a shell. The bundle is extracted to `/opt/squad-<version>` (linked as `/opt/squad` and `/usr/local/bin/squad`), chowned `root:root`, and has every write bit stripped, so neither runtime user can change it. Nothing is fetched at runtime. `.github/workflows/worker-tests.yml` installs the same bundle the same way, reading the version and checksum from the Dockerfile.

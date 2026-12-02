@@ -46,6 +46,7 @@ ACA session job         ok      rg-squad-stub/caj-squad-aca-session
 RBAC drift (CV-1)       failed  2 high-severity finding(s): missingAssignment, unexpectedScope
 Job config drift (CV-2) failed  2 high-severity finding(s): inlinedSecret, unexpectedIdentity
 Ralph job               ok      caj-squad-aca-ralph
+Hub token expiry        ok      Hub device token expires at 2999-01-01 00:00 UTC (<DAYS> day(s) left, warns inside 14)
 Logs path               ok      containerapp extension present; logs uses 'az containerapp job logs show'
 Aspire URL              ok      https://aspire.stub.invalid/login
 

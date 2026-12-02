@@ -83,7 +83,18 @@ ARG SQUAD_HUB_SPEC=squad-hub@0.7.3
 ARG SQUAD_VERSION=2.0.0
 ARG SQUAD_SHA256=fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f
 
+# OS SECURITY UPDATES AND THE CLIs (issue #159). The base digest is pinned, but
+# Debian ships security fixes faster than the official node image is rebuilt:
+# the 2026-12-02 scan of the 033ba4d worker (base digest current that day) found
+# HIGH fixes for PAM, zstd and zlib in the Debian archive but not in the base.
+# `apt-get upgrade` applies them at build time. gh and the Azure CLI are
+# deliberately NOT version-pinned: no update bot tracks apt packages, and the
+# Azure CLI bundles its own Python dependencies (cryptography, urllib3, ...),
+# whose fixes arrive only in new CLI releases, so a pin would freeze known
+# vulnerabilities. Rebuilds take the current releases; scan the result as
+# docs/security.md ("Worker image vulnerability scan") describes.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates curl git gnupg openssh-client \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
