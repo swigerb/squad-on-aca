@@ -215,6 +215,33 @@ assert_eq "78" "$(preflight_status 'eyJ0aWQiOiJsb2NhbCJ9.sig')" \
 assert_eq "78" "$(preflight_status 'sqhd2.abc.def')" \
   "a token with a near-miss prefix is refused rather than hopefully accepted"
 
+# Expiry: an expired token is refused with its expiry time, not a bare 401; one
+# expiring within 7 days warns; undecodable or exp-less tokens proceed as before.
+make_token() {
+  printf 'sqhd1.%s.sig' "$(printf '%s' "$1" | node -e 'process.stdout.write(require("fs").readFileSync(0).toString("base64url"))')"
+}
+expiry_run() {
+  (
+    source "$HUB_LIB"
+    command() { if [[ "${2:-}" == "squad-hub" ]]; then return 0; fi; builtin command "$@"; }
+    SQUAD_HUB_NOW_EPOCH=1000000 SQUAD_HUB_TOKEN="$1" squad_hub_preflight
+    echo "rc=$?"
+  ) 2>&1
+}
+out="$(expiry_run "$(make_token '{"exp":999000}')")"
+assert_contains "$out" "hub device token expired at 1970-01-12T13:30:00Z" "an expired token is refused with its expiry time"
+assert_not_contains "$out" "rc=0" "an expired token does not pass preflight"
+assert_not_contains "$out" "sig" "the token is never printed"
+out="$(expiry_run "$(make_token '{"exp":1100000}')")"
+assert_contains "$out" "expires at 1970-01-13T17:33:20Z" "a token expiring within 7 days warns"
+assert_contains "$out" "rc=0" "a soon-to-expire token still proceeds"
+out="$(expiry_run "$(make_token '{"exp":99999999}')")"
+assert_not_contains "$out" "expire" "a token far from expiry is silent"
+assert_contains "$out" "rc=0" "a valid token proceeds"
+for t in 'sqhd1.eyJhIjoxfQ.sig' 'sqhd1.!!!notbase64.sig' 'sqhd1.onlyonepart'; do
+  assert_contains "$(expiry_run "$t")" "rc=0" "a token without a readable exp proceeds as before ($t)"
+done
+
 # ---------------------------------------------------------------------------
 # 4. The refusals never degrade into a weaker run
 # ---------------------------------------------------------------------------

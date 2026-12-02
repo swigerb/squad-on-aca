@@ -74,6 +74,8 @@ Before `squad-hub oneshot` starts, the worker also sets:
 
 Use a device token with the `sqhd1.` prefix. `deploy.ps1` checks it before deployment, and `worker/lib/squad-hub.sh` checks it at session start.
 
+The worker also reads the token's `exp` claim at session start (the token is never printed). An expired token exits `78` with `hub device token expired at <ISO time>` instead of a bare HTTP 401. A token expiring within 7 days logs a warning and a `::warning::` annotation. A token whose claims can't be decoded proceeds as before; the hub stays the authority.
+
 ## PR reporting
 
 After the worker opens a pull request, it tries to report `{url, number, title}` to the hub for that session. This uses `squad-hub report-pr`, available in v0.7.0. New worker images default to the exact `squad-hub@0.7.3` pin. Custom builds can still use older versions, so the worker feature-detects the verb with `squad-hub --help`: if `report-pr` is absent, it logs one line and skips reporting.
