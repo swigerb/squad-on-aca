@@ -282,6 +282,8 @@ Squad on ACA only supports Squad state that lives in this repository's own `.squ
 
 `squad-aca doctor` reports a failed `Squad state location` row; it does not use the worker's exit `78` for this local check. `squad-aca run` refuses before starting compute and surfaces a PowerShell `throw`, which exits `1`, not `78`. Inside ACA, `worker/entrypoint.sh` checks after clone and before `squad init`, the health gate, policy hardening, or the agent; that worker path fails closed with exit `78`.
 
+`squad-aca doctor` also has a `Hub token expiry` row (issue #174). It turns `failed` when the Hub device token has expired or expires within 14 days, `unknown` if the date is unreadable, and never reads or prints the token. The expiry date is the non-secret `SQUAD_HUB_TOKEN_EXPIRES_AT` environment variable, else `hubTokenExpiresAt` in the squad-aca config (`squad-aca configure --hub-token-expires-at <ISO-8601>`), else the default `2027-01-01T20:59:00Z`; `SQUAD_HUB_TOKEN_WARN_DAYS` changes the window. After rotating the token, record the new expiry.
+
 Remediate by running `squad internalize`, setting `teamRoot` back to `.`, or dispatching from the repository that actually owns the team state.
 
 ## Deploy
