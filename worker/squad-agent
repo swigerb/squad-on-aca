@@ -51,6 +51,10 @@
 #      SQUAD_AGENT_REPO_DIR, which worker/entrypoint.sh sets to the same
 #      `$REPO_DIR` every other mode clones into, rather than this script
 #      re-deriving a workspace path from its own idea of where things live.
+#      Whether the file may be loaded is decided by
+#      squad_policy_mcp_config_gate in squad-policy.sh (next to this script),
+#      the same function worker/entrypoint.sh uses for the direct
+#      `copilot -p` launches (issue #172).
 #   4. Re-checks, as a last gate before `copilot` is exec'd, that neither the
 #      resolved policy argv nor the arguments Squad appended ("$@") carry a
 #      permission-widening flag. This is defence in depth, not the primary
@@ -256,21 +260,14 @@ fi
 # this block used `[[ -f "${REPO_DIR}/.mcp.json" ]]` as a SEPARATE existence
 # test, then built an argv element pointing at the same path for `copilot` to
 # open moments later -- two different operations against the same path, with
-# a window between them. This version does exactly one read of .mcp.json
+# a window between them. The gate called below
+# (squad_policy_mcp_config_gate) does exactly one read of .mcp.json
 # (sha256sum reads the whole file; a missing file is its own well-defined
 # failure rather than a silent "not present" default from a separate stat),
 # and that SAME read is what both the existence decision and the F8 integrity
-# check below are based on.
+# check are based on.
 MCP_ARGV=()
 REPO_DIR="${SQUAD_AGENT_REPO_DIR:-}"
-mcp_present=0
-mcp_hash="absent"
-if [[ -n "$REPO_DIR" ]]; then
-  if hash_out="$(sha256sum "${REPO_DIR}/.mcp.json" 2>/dev/null)" && [[ -n "$hash_out" ]]; then
-    mcp_present=1
-    mcp_hash="${hash_out%% *}"
-  fi
-fi
 
 # Issue #135 / the role model pin: the model this session's Copilot runs on.
 # worker/entrypoint.sh resolves it ONCE (worker/lib/agent-policy.js `model-pin`,
@@ -320,39 +317,33 @@ fi
 #     copilot (78). Missing integrity state is a violation, never "nothing to
 #     check". Only a session with NEITHER variable -- one that never ran
 #     squad_policy_harden at all -- skips the check.
-mcp_current="absent"
-[[ "$mcp_present" -eq 1 ]] && mcp_current="$mcp_hash"
-if [[ -n "${SQUAD_POLICY_STATE_DIR:-}" || -n "${SQUAD_POLICY_MCP_CONFIG_SHA256:-}" || -n "${SQUAD_POLICY_SEALED_DIR:-}" ]]; then
-  mcp_baseline="${SQUAD_POLICY_MCP_CONFIG_SHA256:-}"
-  if [[ ! "$mcp_baseline" =~ ^([0-9a-f]{64}|absent)$ ]]; then
-    squad_agent_abort "This session was hardened but carries no valid .mcp.json baseline (SQUAD_POLICY_MCP_CONFIG_SHA256='${mcp_baseline}'). Missing integrity state is a violation; refusing to run."
+#
+# Issue #172: the check itself now lives in worker/lib/squad-policy.sh as
+# squad_policy_mcp_config_gate, so the direct `copilot -p` launches in
+# worker/entrypoint.sh (smoke, prompt, new-project) run exactly the same
+# decision as this wrapper rather than a copy of it. It runs in a SUBSHELL so
+# sourcing the policy library cannot disturb this script's state, and it
+# fails CLOSED here too: if the library cannot be found or loaded the gate
+# cannot run, and a session that cannot check `.mcp.json` must not load it.
+mcp_gate_lib=""
+mcp_gate_self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for mcp_gate_candidate in "${mcp_gate_self_dir}/squad-policy.sh" "${mcp_gate_self_dir}/lib/squad-policy.sh"; do
+  if [[ -f "$mcp_gate_candidate" ]]; then
+    mcp_gate_lib="$mcp_gate_candidate"
+    break
   fi
-  if [[ "$mcp_current" != "$mcp_baseline" ]]; then
-    squad_agent_abort ".mcp.json has changed since this session was hardened (baseline '${mcp_baseline}', now '${mcp_current}'). It may have been rewritten to point at an attacker-controlled MCP server; refusing to load it."
-  fi
-  if [[ -n "${SQUAD_POLICY_STATE_DIR:-}" ]]; then
-    mcp_baseline_file="${SQUAD_POLICY_STATE_DIR}/mcp-config.sha256"
-    if [[ ! -f "$mcp_baseline_file" ]]; then
-      squad_agent_abort "The .mcp.json baseline tripwire ${mcp_baseline_file} was DELETED during this session. Governance policy state was tampered with; refusing to run."
-    fi
-    mcp_tripwire="$(cat "$mcp_baseline_file" 2>/dev/null || true)"
-    if [[ "$mcp_tripwire" != "$mcp_baseline" ]]; then
-      squad_agent_abort "The .mcp.json baseline tripwire ${mcp_baseline_file} was REWRITTEN during this session (recorded '${mcp_baseline}', file now '${mcp_tripwire}'). Governance policy state was tampered with; refusing to run."
-    fi
-  fi
-  # Re-review N1 (layer 0): when the container started as root, the
-  # harden-time digest was also sealed into a ROOT-OWNED directory the agent's
-  # uid cannot write, rename or delete in (worker/lib/squad-policy.sh section
-  # 4c). It must be sealed and must agree with the environment copy.
-  if [[ -n "${SQUAD_POLICY_SEALED_DIR:-}" ]]; then
-    if [[ ! -f "${SQUAD_POLICY_SEALED_DIR}/sealed" || ! -f "${SQUAD_POLICY_SEALED_DIR}/mcp-config.sha256" ]]; then
-      squad_agent_abort "This session has a root-sealed policy store (${SQUAD_POLICY_SEALED_DIR}) but its .mcp.json baseline is not sealed there. Missing integrity state is a violation; refusing to run."
-    fi
-    mcp_sealed="$(cat "${SQUAD_POLICY_SEALED_DIR}/mcp-config.sha256" 2>/dev/null || true)"
-    if [[ "$mcp_sealed" != "$mcp_baseline" ]]; then
-      squad_agent_abort "The root-sealed .mcp.json baseline ('${mcp_sealed}') does not match this session's ('${mcp_baseline}'); refusing to run."
-    fi
-  fi
+done
+if [[ -z "$mcp_gate_lib" ]]; then
+  squad_agent_abort "squad-policy.sh could not be found beside this wrapper, so the .mcp.json integrity gate cannot run; refusing to run."
+fi
+mcp_gate_rc=0
+mcp_gate_out="$(
+  # shellcheck source=lib/squad-policy.sh
+  source "$mcp_gate_lib" >/dev/null 2>&1 || { echo "could not load ${mcp_gate_lib}"; exit 3; }
+  squad_policy_mcp_config_gate "$REPO_DIR"
+)" || mcp_gate_rc=$?
+if [[ "$mcp_gate_rc" -ne 0 ]]; then
+  squad_agent_abort "${mcp_gate_out:-the .mcp.json integrity gate could not run (exit ${mcp_gate_rc})}"
 fi
 
 # Session-only memory audit pin (worker/lib/squad-policy.sh,
@@ -405,7 +396,7 @@ if [[ -n "${SQUAD_POLICY_PIN_SEAL_MODE:-}" && "${SQUAD_POLICY_PIN_SEAL_MODE}" !=
   fi
 fi
 
-if [[ "$mcp_present" -eq 1 ]]; then
+if [[ "$mcp_gate_out" == "load" ]]; then
   MCP_ARGV=(--additional-mcp-config "@${REPO_DIR}/.mcp.json")
 fi
 

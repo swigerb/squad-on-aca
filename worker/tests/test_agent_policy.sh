@@ -576,6 +576,15 @@ assert_contains "$(POLICY_ENABLE_GITHUB_REMOTE=false policy prompt local-cli '' 
   "ENABLE_GITHUB_REMOTE=false reaches squad --copilot-flags as --sync-session=off"
 assert_contains "$(policy smoke local-cli '' aca-job hub-argv-json)" '"--sync-session=on"' \
   "the Hub argv carries the same single --sync-session=on token"
+# PowerShell stringifies $false as "False", so the switch must not be
+# case-sensitive or a deployment that sets it from a boolean keeps sync on.
+for r in False FALSE " false "; do
+  argv_lines="$(POLICY_ENABLE_GITHUB_REMOTE="$r" policy prompt local-cli '' aca-job argv)"
+  assert_eq "1" "$(printf '%s\n' "$argv_lines" | grep -cxF -- '--sync-session=off')" \
+    "ENABLE_GITHUB_REMOTE='${r}' emits --sync-session=off"
+  assert_eq "0" "$(printf '%s\n' "$argv_lines" | grep -cxF -- '--sync-session=on')" \
+    "ENABLE_GITHUB_REMOTE='${r}' does not also emit --sync-session=on"
+done
 
 # MUTATION PROOF M4 target: removing shell(git push) from
 # UNTRUSTED_INPUT_DENY_TOOLS makes the "untrusted (ralph): denies shell(git

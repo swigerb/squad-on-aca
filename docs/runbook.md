@@ -6,7 +6,7 @@ This runbook explains how to deploy and operate Squad on Azure Container Apps.
 
 - **Azure**: `az` CLI signed in with rights to create resource groups, ACR, Container Apps, user-assigned identities, role assignments, Log Analytics, and optional Key Vault. Select the subscription with `az account set`.
 - **GitHub**: `gh` CLI authenticated and `gh auth setup-git` configured. Tokens must support GitHub API work and Copilot CLI headless auth.
-- **Local tooling**: PowerShell 5.1+ or PowerShell 7, Git, Node.js/npm. `bash` is needed for worker syntax validation.
+- **Local tooling**: PowerShell 5.1+ or PowerShell 7 for `squad-aca` and the deploy scripts, Git, Node.js/npm. `scripts/validate.ps1` needs PowerShell 7.2+ (`pwsh`). `bash` is needed for worker syntax validation.
 - **Telemetry sink**: standalone Aspire Dashboard app `ca-squad-aca-aspire`, with browser-token UI auth, OTLP API-key auth, and internal-only OTLP ports.
 - **Optional .NET/Aspire path**: .NET SDK 11.0 (pinned in `aspire/global.json`) and a .NET 11 runtime. See [../aspire/README.md](../aspire/README.md) and [architecture.md](architecture.md).
 
@@ -83,7 +83,7 @@ Container Apps Jobs Operator on the session job (resource-scoped)
 
 The grant is reconciled by `deploy.ps1` on each run.
 
-## GitHub remote sessions
+## GitHub session history sync
 
 Copilot CLI flags are composed per session by `worker/lib/agent-policy.js` from `SQUAD_MODE` and `SQUAD_DISPATCH_SOURCE`.
 
@@ -93,7 +93,11 @@ An attended session gets:
 --allow-all-tools --agent squad --sync-session=on --no-auto-update --deny-tool <pattern> ...
 ```
 
-`--sync-session=on` syncs the session's read-only history to the GitHub account. `ENABLE_GITHUB_REMOTE=false` switches it to `--sync-session=off`. Copilot CLI 1.0.103 removed the `--remote` and `--no-remote` startup flags, and 1.0.116 refuses to start if either is passed. Incoming remote control is now enabled only inside an interactive session (`/remote on`) or from `/environments`, so a headless ACA session cannot accept it.
+`--sync-session=on` syncs the session's read-only history to the GitHub account. `ENABLE_GITHUB_REMOTE=false` switches it to `--sync-session=off`. The variable keeps its old name so existing deployments and dispatch overrides keep working, but it now controls history sync only. Copilot CLI 1.0.103 removed the `--remote` and `--no-remote` startup flags, and 1.0.116 refuses to start if either is passed. Incoming remote control is now enabled only inside an interactive session (`/remote on`) or from `/environments`, so a headless ACA session cannot accept it.
+
+Issue [#171](https://github.com/swigerb/squad-on-aca/issues/171) checked 1.0.116 for a headless way to restore incoming control and found none for a `copilot -p` session: no startup flag, no documented environment variable and no documented settings key. The `ahpEnvironment.*` settings that `/environments` saves are read only by the interactive UI, and a startup or `--sync-session` run always exports history as not steerable. The one headless incoming route is a hidden, long-running host mode (`copilot --host-environment <name>`) that never returns, so it cannot be added to the `copilot -p` argv and would be a separate architecture, not an `ENABLE_GITHUB_REMOTE` setting.
+
+In a non-interactive `-p` run, 1.0.116 only starts the history exporter when a server-side feature flag is on. If synced history does not appear on github.com, run with `--log-level debug` and look for the `Remote exporter setup: syncEnabled=...` line to see whether the exporter started.
 
 An unattended session also gets `--no-ask-user` and a longer deny list. Neither attended nor unattended sessions pass `--yolo` to Copilot CLI. `COPILOT_ALLOW_ALL=true` is not set in `worker/Dockerfile`.
 
@@ -232,6 +236,8 @@ The `watch` and `loop` modes run continuously and spawn their own Copilot CLI in
 
 This prevents watch/loop from inheriting the upstream Squad behavior of injecting `--yolo` whenever `.mcp.json` exists.
 
+The direct `prompt`, `new-project` and `smoke` sessions get the same flag from `worker/entrypoint.sh` through the same digest check. The session log shows `Workspace .mcp.json matches this session's harden-time digest: the direct Copilot launches ... load it with --additional-mcp-config` when it is passed, or `No workspace .mcp.json` when there is none. A `.mcp.json` that changed after hardening ends the session with exit 78 and the reason `.mcp.json has changed since this session was hardened`.
+
 ### Policy gap: multi-word deny rules
 
 By default the watch/loop wrapper runs in **PARITY** mode: it uses the same effective deny-rule subset that the previous `squad --copilot-flags` path could deliver. Single-word deny rules such as `shell(sudo)`, `shell(az)`, `shell(curl)`, and `shell(wget)` are enforced. Multi-word deny rules are announced in the log as not enforced on this path; that includes `shell(git config)`, `shell(gh auth)`, `shell(gh secret)`, `shell(gh variable)`, `shell(gh api)`, `shell(gh repo delete)`, `shell(gh release delete)`, `shell(git push)`, and `shell(gh pr)`.
@@ -281,6 +287,8 @@ Squad on ACA only supports Squad state that lives in this repository's own `.squ
 - `teamRoot` with any value other than `"."`, such as a remote/satellite team root.
 
 `squad-aca doctor` reports a failed `Squad state location` row; it does not use the worker's exit `78` for this local check. `squad-aca run` refuses before starting compute and surfaces a PowerShell `throw`, which exits `1`, not `78`. Inside ACA, `worker/entrypoint.sh` checks after clone and before `squad init`, the health gate, policy hardening, or the agent; that worker path fails closed with exit `78`.
+
+`squad-aca doctor` also has a `Hub token expiry` row (issue #174). It turns `failed` when the Hub device token has expired or expires within 14 days, `unknown` if the date is unreadable, and never reads or prints the token. The expiry date is the non-secret `SQUAD_HUB_TOKEN_EXPIRES_AT` environment variable, else `hubTokenExpiresAt` in the squad-aca config (`squad-aca configure --hub-token-expires-at <ISO-8601>`); with neither recorded the row is `unknown`, because there is no built-in date. `SQUAD_HUB_TOKEN_WARN_DAYS` changes the window. After rotating the token, record the new expiry.
 
 Remediate by running `squad internalize`, setting `teamRoot` back to `.`, or dispatching from the repository that actually owns the team state.
 

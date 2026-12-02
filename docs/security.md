@@ -50,8 +50,13 @@ Squad CLI 0.13.1, 1.0.1 and 2.0.0 still inject `--yolo` with `--additional-mcp-c
 --agent-cmd /usr/local/lib/squad-on-aca/squad-agent
 ```
 
-The wrapper is the last gate before `exec copilot`. It parses `SQUAD_AGENT_POLICY_ARGV_JSON`, rejects missing or malformed policy, rejects permission-widening argv, computes the harden-time `.mcp.json` digest, and adds `--additional-mcp-config @<repo>/.mcp.json` only when the current digest matches the sealed baseline. If `.mcp.json` changes during a hardened session, the wrapper exits `78` instead of loading it.
+The wrapper is the last gate before `exec copilot`. It parses `SQUAD_AGENT_POLICY_ARGV_JSON`, rejects missing or malformed policy, rejects permission-widening argv, runs the shared `.mcp.json` gate (`squad_policy_mcp_config_gate` in `worker/lib/squad-policy.sh`), and adds `--additional-mcp-config @<repo>/.mcp.json` only when the current digest matches the sealed baseline. If `.mcp.json` changes during a hardened session, the wrapper exits `78` instead of loading it. A wrapper that cannot find the library beside it also exits `78`.
 
+### Direct sessions (`prompt`, `new-project`, `smoke`)
+
+These modes run `copilot -p` themselves, not through the wrapper, and the cloned workspace is not a folder Copilot trusts, so it would not auto-load the workspace `.mcp.json`. `worker/entrypoint.sh` therefore runs the same gate once, right after hardening and before any of these launches, and on `load` adds `--additional-mcp-config @<repo>/.mcp.json` to the argv all three share, so the `squad_state` MCP server is available. A `.mcp.json` that no longer matches the harden-time digest, the state-dir tripwire or the root-sealed copy, or a hardened session with no valid baseline, ends the session with `78` before Copilot starts. A workspace with no `.mcp.json` is not an error: nothing is loaded and the session log says so. Hub-supervised `prompt` and `new-project` sessions run through `squad-hub oneshot` and do not take this argv.
+
+The cloned workspace is deliberately not added to Copilot's `trustedFolders`: that would let any file in an untrusted repository register MCP servers and commands. One file, pinned by digest, is loaded instead.
 ### PARITY vs strict watch/loop policy
 
 By default, watch/loop uses **PARITY** mode: the wrapper enforces the same single-word deny subset the old `squad --copilot-flags` path could effectively deliver. Multi-word deny rules are explicitly announced as not enforced on that path. They include rules such as `shell(git config)`, `shell(gh auth)`, `shell(gh api)`, `shell(git push)`, and `shell(gh pr)`.
@@ -113,6 +118,30 @@ Please report privately:
 <https://github.com/swigerb/squad-on-aca/security/advisories/new>.
 
 Do not open a public issue for a suspected vulnerability.
+
+## Worker image vulnerability scan (issue #159)
+
+Microsoft Defender for Containers may not report findings for this registry. In the reference deployment it was enabled with registry vulnerability assessment on, but Azure Resource Graph returned no container image assessments or sub-assessments. Scan the image you deploy explicitly, by digest, with an ACR Task, so the scan runs in Azure and pulls nothing to your machine. Save this as `task.yaml` in an empty directory:
+
+```yaml
+version: v1.1.0
+steps:
+  - cmd: {{.Run.Registry}}/squad-worker@sha256:<digest>
+    entryPoint: /bin/true
+  - cmd: aquasec/trivy:<version> image --scanners vuln --image-src docker --no-progress --format table --severity CRITICAL,HIGH {{.Run.Registry}}/squad-worker@sha256:<digest>
+    timeout: 2400
+```
+
+Run `az acr run -r <registry> -f task.yaml <that directory>`. The first step pulls the image onto the task host, and Trivy reads it from there. On Windows, the az log printer can fail on Trivy's table characters while the run itself succeeds. Fetch the raw log from the run's `listLogSasUrl` instead.
+
+The worker build runs `apt-get upgrade`, so a rebuild picks up Debian fixes that are not yet in the pinned base. The scan of the `033ba4d` worker found HIGH or CRITICAL findings that no image change here can fix:
+
+- Debian packages with no fixed version yet.
+- Python packages bundled inside the Azure CLI, fixed only by a newer CLI release.
+- `tar` bundled with the base image's npm.
+- `cross-spawn` inside the checksum-pinned Squad release bundle, an upstream dependency whose finding applies to Windows only.
+
+Track these upstream rather than patching the image by hand.
 
 ## Squad install supply chain (issue #148)
 

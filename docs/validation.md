@@ -4,14 +4,16 @@ Use this guide before pushing and after deployment changes. Static checks run of
 
 ## Quick start
 
+`scripts/validate.ps1` needs PowerShell 7.2+. Start it with `pwsh`; Windows PowerShell 5.1 (`powershell.exe`) stops at load with a version-mismatch error instead of running any check.
+
 ```powershell
 # Static validation: PowerShell parse, worker bash -n, secret scan, .NET projects.
 # `dotnet build` and `dotnet test` on aspire/Squad.Aca.sln run automatically
 # whenever a dotnet SDK is on PATH; without one they report a counted SKIP.
-.\scripts\validate.ps1
+pwsh -NoProfile -File .\scripts\validate.ps1
 
 # Strict .NET gate: a missing dotnet SDK becomes a FAILURE instead of a SKIP.
-.\scripts\validate.ps1 -RunDotnet
+pwsh -NoProfile -File .\scripts\validate.ps1 -RunDotnet
 ```
 
 `validate.ps1` exits non-zero on any failure.
@@ -21,6 +23,7 @@ Use this guide before pushing and after deployment changes. Static checks run of
 | Check | What it does |
 | --- | --- |
 | PowerShell parse | Parses every `scripts/*.ps1`, including `scripts/lib/`. |
+| Host version guard | Asserts `validate.ps1` declares `#requires -Version 7.2` and, when `powershell.exe` is present, that Windows PowerShell 5.1 refuses it at load without running any check (issue #168). |
 | Worker `bash -n` | Runs `bash -n` on `worker/entrypoint.sh`, `worker/lib/squad-capability-preflight.sh`, and `worker/lib/ralph-dispatch.sh`. |
 | Secret scan | Scans tracked `docs/`, `scripts/`, `worker/`, and `aspire/` for token patterns and credential filenames. |
 | Session-managed env parity | Compares session-managed env key lists in `scripts/lib/session-env.ps1` and `worker/lib/ralph-dispatch.sh`. |
@@ -287,7 +290,7 @@ The user-assigned managed identity holds `AcrPull` on the registry and `Containe
 ### Secret scans
 
 ```powershell
-.\scripts\validate.ps1
+pwsh -NoProfile -File .\scripts\validate.ps1
 git grep -nIE "gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 ```
 
@@ -360,7 +363,7 @@ If validation fails after a deploy or config change, follow [rollback.md](rollba
 - Live telemetry and session checks require an ACA deployment and Azure credentials.
 - `bash -n` requires `bash` on PATH.
 - `worker/tests/run-tests.sh` is authoritative on Linux/WSL/CI. On Windows Git Bash it runs, but skips the environment-dependent cases listed under "Windows Git Bash: environment-dependent cases are skipped".
-- `scripts/validate.ps1` is Windows-only.
+- `scripts/validate.ps1` is Windows-only and requires PowerShell 7.2+ (`pwsh`). Windows PowerShell 5.1 aborts mid-run with `NativeCommandError` once a redirected native call writes to stderr, so the script declares `#requires -Version 7.2` and 5.1 stops at load instead.
 - Secret scans are pattern-based.
 - **Externalized Squad state not supported:** Squad on ACA requires the Squad team state to live in the repository's own `.squad/` directory. squad-aca clones a repo into an ephemeral container, hardens and commits/pushes `.squad/` in that checkout only — if the real state lives elsewhere, the governance lock and audit trail protect a directory that does not hold it. `.squad/config.json` is only "live" to Squad itself (and to squad-aca's detection) when it has both a numeric `version` and a string `teamRoot`; anything else (no config.json, or one missing either field) is ordinary local state. Given a live config: `stateLocation: "external"` (written by `squad externalize`) or a `teamRoot` other than `.` (a satellite/remote team root) are both refused. `squad-aca doctor` reports this as a failed "Squad state location" check rather than using the worker's exit 78; `squad-aca run` refuses to start through a PowerShell `throw` (exit 1) with a message naming the cause; the worker (`entrypoint.sh`) detects it right after cloning the repo, before `squad init`, the health gate, or policy hardening, and fails closed with exit 78. The remedy is to run `squad internalize`, or point `teamRoot` back at `.`, before dispatching to ACA. See issue [#117](https://github.com/swigerb/squad-on-aca/issues/117).
 

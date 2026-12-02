@@ -13,6 +13,7 @@ $RepoRoot = Split-Path -Parent $ScriptDir
 . (Join-Path $ScriptDir "lib\aca-logs.ps1")
 . (Join-Path $ScriptDir "lib\squad-aca-provider.ps1")
 . (Join-Path $ScriptDir "lib\dispatch-contract.ps1")
+. (Join-Path $ScriptDir "lib\hub-token-expiry.ps1")
 $UserConfigDir = Join-Path $HOME ".squad-on-aca"
 $UserConfigPath = Join-Path $UserConfigDir "config.json"
 
@@ -213,6 +214,8 @@ function Get-AcaConfig {
         sandboxGroup = ""
         sandboxDiskId = ""
         sandboxDiskLabel = ""
+        # Issue #174: non-secret expiry date of the Hub device token, for doctor.
+        hubTokenExpiresAt = ""
     }
 
     # Layering: the deployment record first, the user's own configuration over
@@ -505,6 +508,7 @@ function Invoke-Configure {
         aspireApp = Get-OptionValue $Items @("--aspire-app", "-AspireApp") $existing.aspireApp
         aspireLoginUrl = Get-OptionValue $Items @("--dashboard-url", "-DashboardUrl") $aspireLoginUrlDefault
         logAnalyticsWorkspace = Get-OptionValue $Items @("--log-analytics-workspace", "-LogAnalyticsWorkspace") $existing.logAnalyticsWorkspace
+        hubTokenExpiresAt = Get-OptionValue $Items @("--hub-token-expires-at", "-HubTokenExpiresAt") $existing.hubTokenExpiresAt
     }
     if (-not $config.resourceGroup -or -not $config.sessionJob) {
         throw "Usage: squad-aca configure --resource-group <rg> --session-job <job> [--subscription <id>]"
@@ -1739,6 +1743,12 @@ function Invoke-Doctor {
             $checks += [pscustomobject]@{ Check = "Ralph job"; Status = "warning"; Detail = "Not found or not configured" }
         }
     }
+
+    # Issue #174: fail visibly before the Hub device token expires. Only the
+    # recorded expiry date is read; the token is never touched or printed.
+    $hubExpiresAt = if ($env:SQUAD_HUB_TOKEN_EXPIRES_AT) { $env:SQUAD_HUB_TOKEN_EXPIRES_AT } else { $config.hubTokenExpiresAt }
+    $hubExpiry = Get-HubTokenExpiryStatus -ExpiresAt $hubExpiresAt -WarnDays $env:SQUAD_HUB_TOKEN_WARN_DAYS
+    $checks += [pscustomobject]@{ Check = "Hub token expiry"; Status = $hubExpiry.Status; Detail = $hubExpiry.Detail }
 
     $logPath = Get-AcaLogPathStatus -WorkspaceName $config.logAnalyticsWorkspace
     $checks += [pscustomobject]@{ Check = "Logs path"; Status = $logPath.Status; Detail = $logPath.Detail }
