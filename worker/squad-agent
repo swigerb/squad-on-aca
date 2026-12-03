@@ -52,9 +52,10 @@
 #      `$REPO_DIR` every other mode clones into, rather than this script
 #      re-deriving a workspace path from its own idea of where things live.
 #      Whether the file may be loaded is decided by
-#      squad_policy_mcp_config_gate in squad-policy.sh (next to this script),
-#      the same function worker/entrypoint.sh uses for the direct
-#      `copilot -p` launches (issue #172).
+#      squad_policy_mcp_config_gate in squad-policy.sh (next to this script).
+#      The direct `copilot -p` launches in worker/entrypoint.sh do not take
+#      this path: they load a worker-owned squad_state-only config instead
+#      (squad_policy_state_mcp_config, issue #172).
 #   4. Re-checks, as a last gate before `copilot` is exec'd, that neither the
 #      resolved policy argv nor the arguments Squad appended ("$@") carry a
 #      permission-widening flag. This is defence in depth, not the primary
@@ -318,13 +319,13 @@ fi
 #     check". Only a session with NEITHER variable -- one that never ran
 #     squad_policy_harden at all -- skips the check.
 #
-# Issue #172: the check itself now lives in worker/lib/squad-policy.sh as
-# squad_policy_mcp_config_gate, so the direct `copilot -p` launches in
-# worker/entrypoint.sh (smoke, prompt, new-project) run exactly the same
-# decision as this wrapper rather than a copy of it. It runs in a SUBSHELL so
+# Issue #172: the check itself lives in worker/lib/squad-policy.sh as
+# squad_policy_mcp_config_gate. It runs in a SUBSHELL so
 # sourcing the policy library cannot disturb this script's state, and it
 # fails CLOSED here too: if the library cannot be found or loaded the gate
 # cannot run, and a session that cannot check `.mcp.json` must not load it.
+# (The direct `copilot -p` launches in worker/entrypoint.sh no longer load the
+# repository file at all; this path still does, behind this gate.)
 mcp_gate_lib=""
 mcp_gate_self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for mcp_gate_candidate in "${mcp_gate_self_dir}/squad-policy.sh" "${mcp_gate_self_dir}/lib/squad-policy.sh"; do

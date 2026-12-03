@@ -400,6 +400,12 @@ done
 # Everything it does is appended to SQUAD_STUB_LOG.
 FAKE_BIN="${WORK}/bin"
 mkdir -p "$FAKE_BIN"
+# Where the worker-owned squad_state MCP config (#172) is written for every
+# launch, resolved the way the builder resolves it, so the expected argv can
+# name the exact file the direct launches must pass.
+MCP_STATE_DIR="${WORK}/mcp-state"
+mkdir -p "$MCP_STATE_DIR"
+MCP_STATE_REAL="$(cd "$MCP_STATE_DIR" && pwd -P)"
 COPILOT_DUMP="${WORK}/copilot.argv"
 COPILOT_CALLS="${WORK}/copilot.calls"
 COPILOT_PIDS="${WORK}/copilot.pids"
@@ -505,6 +511,12 @@ run_launch() {
     printf 'WORKDIR=%q\n' "$workdir"
     printf 'REPO_DIR=%q\n' "$repo"
     echo 'SESSION_NAME=model-pin-test'
+    # The direct launches load a worker-owned squad_state MCP config (#172): point
+    # its builder at a stub squad and a state dir under the test's own scratch
+    # space. Plain shell variables, deliberately NOT exported, so they do not
+    # switch on squad-agent's hardened-session MCP gate.
+    printf 'SQUAD_POLICY_STATE_MCP_COMMAND=%q\n' "${FAKE_BIN}/squad"
+    printf 'SQUAD_POLICY_STATE_DIR=%q\n' "$MCP_STATE_DIR"
     printf 'source %q\n' "$POLICY_LIB"
     printf 'source %q\n' "$DEADLINE_LIB"
     printf 'SIGNAL_LIB=%q\n' "$SIGNAL_LIB"
@@ -664,6 +676,7 @@ token_before_model() {
 # asked with the operator's non-model flags only, so it does not depend on the
 # code that removes model tokens. A launch is then correct only when its argv is
 #   -p <prompt> --model <pin> <that policy argv, operator flags last>
+# (the direct launches then end with the worker-owned MCP config flag, #172)
 # token for token: one `--model`, in the two-token form, whatever spelling,
 # repetition or letter case the operator used.
 resolver_env() {
@@ -711,6 +724,9 @@ exact_argv_matrix() {
   for tok in "${want[@]}"; do if [[ "$tok" == "--model" || "$tok" == --model=* ]]; then n=$((n + 1)); fi; done
   assert_eq "1" "$n" "${mode}: the expected argv itself carries exactly one model selector"
   assert_eq "debug" "${want[-1]}" "${mode}: ... with the operator's own flag after the policy argv"
+  # The direct launches then carry the worker-owned squad_state MCP config, and
+  # never the workspace's .mcp.json (#172).
+  if [[ "$kind" == direct ]]; then want+=(--additional-mcp-config "@${MCP_STATE_REAL}/direct-mcp-config.json"); fi
 
   local other="$LEAD_MODEL"
   if [[ "$model" == "$LEAD_MODEL" ]]; then other="$RALPH_MODEL"; fi

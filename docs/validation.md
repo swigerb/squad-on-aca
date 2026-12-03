@@ -225,7 +225,7 @@ Rules the harness enforces, so a skip can never hide a Linux regression:
 
 #### Per-suite timeout on Windows Git Bash
 
-`run-tests.sh` kills a suite that has not finished within `SQUAD_ACA_TEST_SUITE_TIMEOUT` seconds. With the variable unset (or set but empty) the limit is 120 s on Linux, WSL and CI, and 300 s on Windows Git Bash. Git Bash runs the same suites several times slower (`test_model_pin.sh` alone takes about 131 s there and was killed at 120 s although it passes when given the time). An explicit `SQUAD_ACA_TEST_SUITE_TIMEOUT=<seconds>` wins on every host. The summary names the value in force after the `Suites:` and `Case skips` lines, whose formats are unchanged. The unit tests in `worker/tests/test_run_tests.sh` stub `uname` to prove both defaults and that an explicit value wins:
+`run-tests.sh` kills a suite that has not finished within `SQUAD_ACA_TEST_SUITE_TIMEOUT` seconds. With the variable unset (or set but empty) the limit is 120 s on Linux, WSL and CI, and 300 s on Windows Git Bash. Git Bash runs the same suites several times slower: `test_model_pin.sh` alone takes about 131 s there and was killed at 120 s although it passes when given the time, and `test_session_deadline.sh` and `test_governance_guard.sh` also run at about 120 to 130 s. An explicit `SQUAD_ACA_TEST_SUITE_TIMEOUT=<seconds>` wins on every host. The summary names the value in force after the `Suites:` and `Case skips` lines, whose formats are unchanged. The unit tests in `worker/tests/test_run_tests.sh` stub `uname` to prove both defaults and that an explicit value wins:
 
 ```text
 Per-suite timeout: 300s (Windows Git Bash default)

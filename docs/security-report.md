@@ -72,7 +72,9 @@ The wrapper:
 4. Adds `--additional-mcp-config @<repo>/.mcp.json` only after the digest check passes.
 5. `exec`s `copilot` so no wrapper process remains.
 
-Steps 3 and 4 are one function, `squad_policy_mcp_config_gate`, shared with the direct `prompt`, `new-project` and `smoke` launches. `worker/entrypoint.sh` runs it once after hardening and adds the same `--additional-mcp-config @<repo>/.mcp.json` to the argv those three launches share, or refuses the session with exit `78` on a digest, tripwire or seal mismatch. With no `.mcp.json` nothing is loaded and nothing is refused. The workspace is not added to `trustedFolders`.
+Steps 3 and 4 are one function, `squad_policy_mcp_config_gate`, used by the wrapper only. The direct `prompt`, `new-project` and `smoke` launches do not use it and never load the repository `.mcp.json`: the digest detects a change after hardening, not a hostile initial file, and an MCP server command from an untrusted branch would run outside Copilot's shell deny rules with Git credentials available. `worker/entrypoint.sh` instead builds a worker-owned config with `squad_policy_state_mcp_config` after hardening, containing only the `squad_state` server (`/usr/local/bin/squad state-mcp --team-root <repo>`, by absolute path), written to the private policy state directory and verified by read-back, and adds `--additional-mcp-config @<state-dir>/direct-mcp-config.json` to the argv those three launches share. If it cannot be written and verified the session ends with exit `78`. The workspace is not added to `trustedFolders`.
+
+Residual risks of that file: it lives in the agent's own uid's state directory (not the root-sealed store), so a same-uid replacement between the read-back and Copilot's read is a pathname race that is not closed. Adjacent finding: the wrapper path above still loads the repository `.mcp.json` (behind the digest gate, as before the direct-session change), which is the same class of exposure on an untrusted branch. Recommended follow-up: have `squad-agent` pass the same worker-owned `squad_state` config instead of the repository file.
 
 ### PARITY default
 
