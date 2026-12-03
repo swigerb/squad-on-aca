@@ -236,7 +236,7 @@ The `watch` and `loop` modes run continuously and spawn their own Copilot CLI in
 
 This prevents watch/loop from inheriting the upstream Squad behavior of injecting `--yolo` whenever `.mcp.json` exists.
 
-The direct `prompt`, `new-project` and `smoke` sessions get the same flag from `worker/entrypoint.sh` through the same digest check. The session log shows `Workspace .mcp.json matches this session's harden-time digest: the direct Copilot launches ... load it with --additional-mcp-config` when it is passed, or `No workspace .mcp.json` when there is none. A `.mcp.json` that changed after hardening ends the session with exit 78 and the reason `.mcp.json has changed since this session was hardened`.
+The direct `prompt`, `new-project` and `smoke` sessions do not load the repository `.mcp.json` at all. `worker/entrypoint.sh` builds a worker-owned config containing only the `squad_state` server (`/usr/local/bin/squad state-mcp --team-root <repo>`) in the session's private policy state directory and passes `--additional-mcp-config @<state-dir>/direct-mcp-config.json`, so `squad_state_*` tools work whatever an untrusted branch's `.mcp.json` says and none of its commands run. The session log shows `The direct Copilot launches (smoke, prompt, new-project) load the worker-owned squad_state MCP config <path> ... the workspace .mcp.json is intentionally not loaded on these paths`. If the config cannot be written and verified (for example `squad` is missing from the image) the session ends with exit 78 and `Cannot build the worker-owned squad_state MCP config: <reason>`. The watch/loop wrapper above is unchanged and still loads the repository file behind the digest check.
 
 ### Policy gap: multi-word deny rules
 

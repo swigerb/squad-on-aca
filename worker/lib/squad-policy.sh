@@ -596,15 +596,16 @@ squad_policy_record_mcp_config_baseline() {
   return 0
 }
 
-# Issue #172. The F8 spawn-time gate for `--additional-mcp-config`, shared by
-# every launch that hands the workspace `.mcp.json` to Copilot so they all
-# make the same decision: worker/squad-agent (watch/loop/triage) and the
-# direct `copilot -p` launches in worker/entrypoint.sh (smoke, prompt,
-# new-project). Copilot does not auto-load a workspace `.mcp.json` from a
-# folder it does not trust, and the cloned workspace is deliberately NOT added
-# to `trustedFolders` (that would let any repository content register MCP
-# servers); this one explicitly named file, pinned by the harden-time digest
-# from squad_policy_record_mcp_config_baseline, is what gets loaded instead.
+# The F8 spawn-time gate for `--additional-mcp-config @<repo>/.mcp.json`, used
+# by worker/squad-agent (watch/loop/triage). Copilot does not auto-load a
+# workspace `.mcp.json` from a folder it does not trust, and the cloned
+# workspace is deliberately NOT added to `trustedFolders` (that would let any
+# repository content register MCP servers); this one explicitly named file,
+# pinned by the harden-time digest from squad_policy_record_mcp_config_baseline,
+# is what gets loaded instead. The digest detects a MUTATION after hardening,
+# not a malicious initial file, so the direct `copilot -p` launches in
+# worker/entrypoint.sh (smoke, prompt, new-project) do NOT use this gate: they
+# load the worker-owned config from squad_policy_state_mcp_config below.
 #
 #   squad_policy_mcp_config_gate <repo-dir>
 #
@@ -676,6 +677,116 @@ squad_policy_mcp_config_gate() {
   else
     printf 'skip\n'
   fi
+  return 0
+}
+
+# Issue #172 (security follow-up to #182). The direct `copilot -p` launches in
+# worker/entrypoint.sh (smoke, prompt, new-project) need the `squad_state` MCP
+# server, but must NEVER execute a command a repository defined: an operator
+# who smoke-tests an attacker-controlled branch would otherwise run that
+# branch's `.mcp.json` command outside Copilot's shell deny rules, with Git
+# credentials in the environment. The F8 digest above cannot help: it pins the
+# file against MUTATION after hardening and says nothing about what the file
+# held to begin with. So those launches load a WORKER-OWNED config instead,
+# generated here from values the worker controls, and the workspace
+# `.mcp.json` is never passed to Copilot at all, whatever it contains.
+#
+#   squad_policy_state_mcp_config <repo-dir>
+#
+# The config declares exactly one server, `squad_state`, which runs the image's
+# squad binary by ABSOLUTE path (SQUAD_POLICY_STATE_MCP_COMMAND, default
+# /usr/local/bin/squad -> /opt/squad/squad, the root-owned release extraction)
+# as `squad state-mcp --team-root <repo-dir>`. squad-cli 2.0.0 resolves the
+# team root from `--team-root` / SQUAD_TEAM_ROOT before falling back to its
+# cwd (cli-entry.js getSquadStartDir), so the server serves the cloned
+# workspace's .squad/ state regardless of the directory Copilot starts it in.
+# There is no `x-squad` fallback and no npx: nothing here is fetched or
+# resolved through PATH. The file holds no secrets.
+#
+# It is written into the private policy state directory (outside the checkout,
+# which the agent's file tools cannot reach), through a mktemp file, mode 0444,
+# then rename()d into place, and read back byte-for-byte against the expected
+# content. That one verified file is the exact path the caller passes to
+# Copilot, so no pathname is checked in one place and opened in another. This
+# is deliberately the same trust level as the other state-dir files: the
+# directory is owned by the agent's uid and its shell tool could replace the
+# file, but nothing runs as the agent between this check and Copilot reading
+# the file at startup (Copilot IS the first agent code), and Copilot reads it
+# once. A same-uid process swapping it inside that window is the one residual,
+# the same class as the state-directory tripwires.
+#
+# Prints the config path on stdout and returns 0, or prints the reason and
+# returns 1 without exiting; the caller turns that into squad_policy_abort
+# (78), so a session whose squad_state config cannot be produced and verified
+# does not run.
+SQUAD_POLICY_STATE_MCP_COMMAND="${SQUAD_POLICY_STATE_MCP_COMMAND:-/usr/local/bin/squad}"
+
+squad_policy_state_mcp_config() {
+  local repo_dir="${1:-}" cmd="$SQUAD_POLICY_STATE_MCP_COMMAND"
+  local state target tmp expected actual real_repo cmd_dir real_cmd_dir cmd_path esc_cmd esc_root
+
+  if [[ -z "$repo_dir" || "$repo_dir" != /* || "$repo_dir" == *[[:cntrl:]]* ]]; then
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: the repository directory '${repo_dir}' is not an absolute path."
+    return 1
+  fi
+  if [[ -z "$cmd" || "$cmd" != /* || "$cmd" == *[[:cntrl:]]* ]]; then
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: the squad command '${cmd}' is not an absolute path."
+    return 1
+  fi
+  if [[ ! -f "$cmd" || ! -x "$cmd" ]]; then
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: the squad binary ${cmd} does not exist or is not executable."
+    return 1
+  fi
+  real_repo="$(cd "$repo_dir" 2>/dev/null && pwd -P)" || real_repo="$repo_dir"
+  cmd_dir="${cmd%/*}"
+  real_cmd_dir="$(cd "${cmd_dir:-/}" 2>/dev/null && pwd -P)" || real_cmd_dir="$cmd_dir"
+  for cmd_path in "$cmd" "${real_cmd_dir}/${cmd##*/}"; do
+    case "$cmd_path" in
+      "${repo_dir}"/*|"${real_repo}"/*)
+        printf '%s\n' "Cannot build the worker-owned squad_state MCP config: the squad binary ${cmd} lives inside the workspace, which a repository controls."
+        return 1
+        ;;
+    esac
+  done
+
+  esc_cmd="${cmd//\\/\\\\}"; esc_cmd="${esc_cmd//\"/\\\"}"
+  esc_root="${repo_dir//\\/\\\\}"; esc_root="${esc_root//\"/\\\"}"
+  printf -v expected '{"mcpServers":{"squad_state":{"command":"%s","args":["state-mcp","--team-root","%s"],"env":{},"tools":["*"]}}}\n' "$esc_cmd" "$esc_root"
+
+  state="$(squad_policy_state_dir "$repo_dir")" || {
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: no private policy state directory outside the checkout."
+    return 1
+  }
+  target="${state}/direct-mcp-config.json"
+  if [[ -L "$target" || -d "$target" ]]; then
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: ${target} is a symbolic link or a directory."
+    return 1
+  fi
+
+  tmp="$(mktemp "${state}/direct-mcp-config.XXXXXX" 2>/dev/null)" || {
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: could not create a file in ${state}."
+    return 1
+  }
+  if ! printf '%s' "$expected" >"$tmp" 2>/dev/null \
+    || ! chmod 0444 "$tmp" 2>/dev/null \
+    || ! mv -f "$tmp" "$target" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
+    printf '%s\n' "Cannot build the worker-owned squad_state MCP config: could not write ${target}."
+    return 1
+  fi
+
+  if [[ -L "$target" || ! -f "$target" ]]; then
+    printf '%s\n' "The worker-owned squad_state MCP config ${target} is not a regular file after writing it. Refusing to load it."
+    return 1
+  fi
+  actual="$(cat "$target" 2>/dev/null; printf x)"
+  actual="${actual%x}"
+  if [[ "$actual" != "$expected" ]]; then
+    printf '%s\n' "The worker-owned squad_state MCP config ${target} does not read back as what was written. Refusing to load it."
+    return 1
+  fi
+
+  printf '%s\n' "$target"
   return 0
 }
 
