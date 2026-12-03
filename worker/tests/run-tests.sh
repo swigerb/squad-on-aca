@@ -65,8 +65,27 @@ TEST_DIR="${SQUAD_ACA_TEST_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 #      surviving `tee`/`cat` did. The captured output is `cat`'d to this
 #      script's real stdout immediately after the suite is reaped, so suite
 #      announcements and assertion output are fully preserved in the log.
-SUITE_TIMEOUT_SECONDS="${SQUAD_ACA_TEST_SUITE_TIMEOUT:-120}"
+#
+# Issue #170: Windows Git Bash forks are slow enough that three real suites
+# (test_model_pin.sh, test_session_deadline.sh, test_governance_guard.sh) need
+# more than 120 s there, so an unset timeout defaults to 600 s on that host
+# only. Linux, WSL and CI keep 120 s, and an explicit
+# SQUAD_ACA_TEST_SUITE_TIMEOUT always wins.
+RUNNER_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/platform.sh
+source "${RUNNER_SELF_DIR}/lib/platform.sh"
+if [[ -n "${SQUAD_ACA_TEST_SUITE_TIMEOUT:-}" ]]; then
+  SUITE_TIMEOUT_SECONDS="$SQUAD_ACA_TEST_SUITE_TIMEOUT"
+  suite_timeout_source="SQUAD_ACA_TEST_SUITE_TIMEOUT"
+elif is_windows_git_bash; then
+  SUITE_TIMEOUT_SECONDS=600
+  suite_timeout_source="Windows Git Bash default"
+else
+  SUITE_TIMEOUT_SECONDS=120
+  suite_timeout_source="default"
+fi
 KILL_GRACE_SECONDS="${SQUAD_ACA_TEST_SUITE_KILL_GRACE:-10}"
+echo "Per-suite timeout: ${SUITE_TIMEOUT_SECONDS}s (${suite_timeout_source})"
 
 SKIP_EXIT_CODE=77
 overall_rc=0

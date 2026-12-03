@@ -533,6 +533,27 @@ assert_eq "1" "$RUNNER_RC" "skip_suite on Linux: an UNGUARDED call fails the run
 assert_contains "$RUNNER_OUT" "FAIL: skip_suite (no POSIX file modes) was reached on a host that is not Windows Git Bash" "skip_suite on Linux: says why it refused to skip"
 rm -rf "$dir"
 
+# Per-suite timeout default (#170): 600 s only on Windows Git Bash, 120 s
+# elsewhere, and an explicit SQUAD_ACA_TEST_SUITE_TIMEOUT always wins.
+dir="$(make_fixture_dir)"
+make_suite "$dir" "test_ok_timeout.sh" 0
+timeout_runner_as() {
+  local stub
+  stub="$(make_uname_stub "$1")"
+  shift
+  RUNNER_OUT="$(env -u SQUAD_ACA_TEST_SUITE_TIMEOUT PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$dir" "$@" bash "$RUNNER" 2>&1)"
+  RUNNER_RC=$?
+}
+timeout_runner_as Linux
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 120s (default)" "timeout: Linux keeps the 120 s default"
+timeout_runner_as MINGW64_NT-10.0-26300
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 600s (Windows Git Bash default)" "timeout: Windows Git Bash defaults to 600 s"
+timeout_runner_as MINGW64_NT-10.0-26300 SQUAD_ACA_TEST_SUITE_TIMEOUT=45
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 45s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout: an explicit value wins on Windows Git Bash"
+timeout_runner_as Linux SQUAD_ACA_TEST_SUITE_TIMEOUT=45
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 45s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout: an explicit value wins on Linux"
+rm -rf "$dir"
+
 # 15. The synthetic fixtures must never leak into the real test directory.
 leaked="$(find "$TEST_DIR" -maxdepth 1 -name 'test_ok*.sh' -o -maxdepth 1 -name 'test_boom.sh' | wc -l | tr -d ' ')"
 assert_eq "0" "$leaked" "cleanup: no synthetic suite is left in worker/tests/"
