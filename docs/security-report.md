@@ -13,7 +13,7 @@ This report describes the controls that are currently implemented. It does not c
 | Area | Current behavior |
 | --- | --- |
 | Squad version | Worker installs `@bradygaster/squad-cli@0.13.1`. |
-| Copilot version | Worker installs `@github/copilot@1.0.116` (latest stable on the approved package feed); it is pinned independently of Squad and its permission semantics are re-read from `copilot help permissions` when the pin changes. |
+| Copilot version | Worker installs Copilot CLI `1.0.119` from the official `github/copilot-cli` release binary, SHA-256 pinned and verified with `sha256sum -c` before extraction, root-owned and read-only (the approved npm feed stopped at 1.0.117-2, issue #169). It is pinned independently of Squad and its permission semantics are re-read from `copilot help permissions` when the pin changes; 1.0.116 → 1.0.119 changed only `--disable-mcp-server` matching and approval persistence across `--resume`, neither of which the worker uses. |
 | Squad Hub | Docker build arg defaults to `SQUAD_HUB_SPEC=squad-hub@0.7.3`; `none` omits it. |
 | watch/loop Copilot launch | `squad watch` and `squad loop` use `--agent-cmd /usr/local/lib/squad-on-aca/squad-agent`, not Squad's default Copilot command builder. |
 | Blanket permission flags | The worker does not pass `--yolo`, `--allow-all`, `--allow-all-paths`, or `--allow-all-urls`; policy resolution and the wrapper fail closed on those flags. |

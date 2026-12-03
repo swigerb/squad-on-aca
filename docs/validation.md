@@ -337,7 +337,7 @@ Override only for known-private repos with `SQUAD_ACA_ALLOW_UNSAFE_SYNC=1`.
 Check `worker/Dockerfile` pins:
 
 - base image `node:24-bookworm-slim`, pinned by digest (`@sha256:f3690d9d…`, resolved from Docker Hub on 2026-12-02 and not yet rebuilt or re-verified because no Docker daemon was available);
-- Copilot CLI `@github/copilot@1.0.116`;
+- Copilot CLI `1.0.119` from the SHA-256-pinned `github/copilot-cli` release binary (`copilot --no-auto-update --version`);
 - Squad `2.0.0` from the `github/squad` release bundle `squad-linux-x64.tar.gz` (SHA-256 `fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f`, verified with `sha256sum -c` at build time; `squad --version` and `/opt/squad/BUNDLE-INFO.json` report it);
 - squad-hub `squad-hub@0.7.3` (source default; see `SQUAD_HUB_SPEC` in Dockerfile). Existing deployments retain their installed version until the worker image is rebuilt and rolled out.
 

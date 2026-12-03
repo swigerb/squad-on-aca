@@ -153,7 +153,7 @@ assert_not_contains "$autonomous_flags" "--allow-all-urls" "autonomous: --allow-
 # "required for non-interactive mode", and there is no interactive approver in a
 # container on EITHER plane. It is not the escalation — --allow-all-paths and
 # --allow-all-urls were. Deny rules take precedence over it (verified against
-# @github/copilot 1.0.116, `copilot help permissions`).
+# Copilot CLI 1.0.119, `copilot help permissions`).
 assert_contains "$autonomous_flags" "--allow-all-tools" "autonomous: --allow-all-tools is retained for non-interactive operation"
 
 # Never prompt on an unattended run: a prompt with nobody there is a hang.
@@ -549,7 +549,7 @@ assert_not_contains "$remote_prompt_flags" "shell(pip)" "untrusted does not deny
 assert_not_contains "$remote_prompt_flags" "--sync-session=off" "untrusted narrowing does not force session sync off"
 assert_contains     "$remote_prompt_flags" "--sync-session=on" "session sync is governed by ENABLE_GITHUB_REMOTE, unaffected by trust"
 
-# Copilot CLI 1.0.103 retired `--remote` / `--no-remote`; 1.0.116 exits at
+# Copilot CLI 1.0.103 retired `--remote` / `--no-remote`; 1.0.116+ exits at
 # startup with "--remote was removed" if either token is present. So no mode,
 # source or ENABLE_GITHUB_REMOTE value may emit them, and the switch must map
 # to the surviving `--sync-session=on|off` as ONE argv token (the `=` form is

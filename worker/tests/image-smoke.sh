@@ -15,7 +15,7 @@ entrypoint="$repo_root/worker/entrypoint.sh"
 
 want_squad="$(sed -n 's/^ARG SQUAD_VERSION=//p' "$dockerfile" | head -n 1)"
 want_hub="$(sed -n 's/^ARG SQUAD_HUB_SPEC=//p' "$dockerfile" | head -n 1)"
-want_copilot="$(sed -n 's/.*npm install -g @github\/copilot@\([0-9][0-9.]*\).*/\1/p' "$dockerfile" | head -n 1)"
+want_copilot="$(sed -n 's/^ARG COPILOT_VERSION=//p' "$dockerfile" | head -n 1)"
 if [[ -z "$want_squad" || -z "$want_hub" || -z "$want_copilot" ]]; then
   echo "FAIL: could not read the Squad, squad-hub and Copilot pins from worker/Dockerfile"
   exit 1
@@ -47,8 +47,15 @@ as_squad() { docker run --rm --user squad --entrypoint bash "$image" -c "$1"; }
 check "squad --version is the pinned $want_squad" \
   as_root "v=\$(squad --version | tr -d '[:space:]'); v=\${v#v}; echo \"squad --version: \$v\"; [ \"\$v\" = '$want_squad' ] && [ \"\$(readlink -f /opt/squad)\" = '/opt/squad-$want_squad' ]"
 
-check "@github/copilot $want_copilot is installed and runs for the squad user" \
-  as_squad "npm ls -g --depth=0 @github/copilot | grep -F '@github/copilot@$want_copilot' && copilot --version"
+check "Copilot CLI $want_copilot is the root-owned release binary and runs for the squad user" \
+  as_squad "set -euo pipefail; [ \"\$(readlink -f /usr/local/bin/copilot)\" = '/opt/copilot-$want_copilot/copilot' ]; [ \"\$(stat -c %U /opt/copilot-$want_copilot/copilot)\" = root ]; [ ! -w /opt/copilot-$want_copilot/copilot ]; v=\$(copilot --no-auto-update --version | head -n 1); echo \"\$v\"; [ \"\$v\" = 'GitHub Copilot CLI $want_copilot.' ]"
+
+# Issue #169: the release binary unpacks its real package on first run. It must
+# run the copy unpacked at build time into the root-owned, read-only
+# COPILOT_PKG_CACHE_HOME -- never unpack a user-writable copy into $HOME that an
+# agent could edit before the next Copilot run in the same container.
+check "Copilot runs its root-owned build-time package and unpacks nothing into the squad user's HOME" \
+  as_squad "set -euo pipefail; pkg=\"\$COPILOT_PKG_CACHE_HOME/pkg/linux-x64/$want_copilot\"; [ -f \"\$pkg/.extraction-complete\" ]; [ -z \"\$(find \"\$COPILOT_PKG_CACHE_HOME\" ! -user root -print -quit)\" ]; [ -z \"\$(find \"\$COPILOT_PKG_CACHE_HOME\" -perm /222 -print -quit)\" ]; cd ~; copilot --no-auto-update help permissions | grep -q 'Permissions:'; [ ! -e ~/.cache/copilot/pkg ]; [ ! -e ~/.copilot/pkg ]"
 
 check "squad-hub is $want_hub with the oneshot and hooks verbs" \
   as_root "set -euo pipefail; [ \"\$(cat /etc/squad-hub-spec)\" = '$want_hub' ]; npm ls -g --depth=0 squad-hub | grep -F '$want_hub'; h=\$(squad-hub --help 2>&1 || true); grep -q 'squad-hub oneshot' <<<\"\$h\"; grep -q 'squad-hub hooks' <<<\"\$h\""

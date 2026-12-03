@@ -416,12 +416,13 @@ assert_contains "$DOCKERFILE" "squad-hub@"              "squad-hub is installed,
 assert_contains "$DOCKERFILE" 'SQUAD_HUB_SPEC" = "none"' \
   "the image can be built with NO squad-hub at all (SQUAD_HUB_SPEC=none)"
 
-# The install must not sit in the unconditional `npm install -g` line, or
+# The install must not sit in an unconditional `npm install -g` line, or
 # `none` would install a package literally named "none" and the opt-out would
-# be a confusing failure instead of an opt-out.
-NPM_LINE="$(grep 'npm install -g @github/copilot' "${WORKER_DIR}/Dockerfile")"
-assert_not_contains "$NPM_LINE" "SQUAD_HUB_SPEC" \
-  "squad-hub is installed conditionally, not welded into the unconditional install line"
+# be a confusing failure instead of an opt-out. The only `npm install -g` that
+# names it must be the bare conditional `npm install -g "$SQUAD_HUB_SPEC"`.
+HUB_NPM_LINES="$(grep 'npm install -g' "${WORKER_DIR}/Dockerfile" | grep 'SQUAD_HUB_SPEC' | sed 's/^[[:space:]]*//')"
+assert_eq 'npm install -g "$SQUAD_HUB_SPEC" \' "$HUB_NPM_LINES" \
+  "squad-hub is installed conditionally, not welded into an unconditional install line"
 
 # The default still installs it: opting out should be a choice, not the price
 # of admission for everyone.
