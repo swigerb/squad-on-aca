@@ -54,9 +54,21 @@ The wrapper is the last gate before `exec copilot`. It parses `SQUAD_AGENT_POLIC
 
 ### Direct sessions (`prompt`, `new-project`, `smoke`)
 
-These modes run `copilot -p` themselves, not through the wrapper, and the cloned workspace is not a folder Copilot trusts, so it would not auto-load the workspace `.mcp.json`. `worker/entrypoint.sh` therefore runs the same gate once, right after hardening and before any of these launches, and on `load` adds `--additional-mcp-config @<repo>/.mcp.json` to the argv all three share, so the `squad_state` MCP server is available. A `.mcp.json` that no longer matches the harden-time digest, the state-dir tripwire or the root-sealed copy, or a hardened session with no valid baseline, ends the session with `78` before Copilot starts. A workspace with no `.mcp.json` is not an error: nothing is loaded and the session log says so. Hub-supervised `prompt` and `new-project` sessions run through `squad-hub oneshot` and do not take this argv.
+These modes run `copilot -p` themselves, not through the wrapper, and the cloned workspace is not a folder Copilot trusts, so it would not auto-load the workspace `.mcp.json`. They still need the `squad_state` MCP server, but they never load a server definition from the repository: the file is attacker-controlled on an untrusted branch, and an MCP server command runs outside Copilot's shell deny rules with the session's Git credentials in its environment. The digest check the watch/loop wrapper uses only detects a change after hardening; it cannot tell a hostile initial `.mcp.json` from a good one.
 
-The cloned workspace is deliberately not added to Copilot's `trustedFolders`: that would let any file in an untrusted repository register MCP servers and commands. One file, pinned by digest, is loaded instead.
+`worker/entrypoint.sh` therefore calls `squad_policy_state_mcp_config` (`worker/lib/squad-policy.sh`) once, right after hardening and before any of these launches, and adds `--additional-mcp-config @<state-dir>/direct-mcp-config.json` to the argv all three share. That worker-owned file holds exactly one server and nothing from the workspace:
+
+```json
+{"mcpServers":{"squad_state":{"command":"/usr/local/bin/squad","args":["state-mcp","--team-root","<repo>"],"env":{},"tools":["*"]}}}
+```
+
+`<state-dir>` is the session's private policy state directory (`$HOME/.squad-policy/<session>`, mode `0700`, never inside the checkout), the same place as the other harden-time tripwire files; the file holds no secrets. The command is the image's `squad` by absolute path (root-owned `/opt/squad-<version>`, linked from `/usr/local/bin/squad`), `--team-root` points the server at the cloned workspace's `.squad` state, and the workspace `.mcp.json` is never read, hashed or passed on these paths, whatever it contains. The file is written through a temporary name and renamed into place, set read-only, and read back byte for byte before its path is used. A builder that cannot do this (a relative or missing `squad`, a `squad` inside the workspace, a state directory it cannot create or that lies inside the checkout, a target that is a symbolic link or directory, a failed write, a file that does not read back as written) ends the session with `78` before Copilot starts. A workspace with no `.mcp.json` still gets `squad_state`. Hub-supervised `prompt` and `new-project` sessions run through `squad-hub oneshot` and do not take this argv.
+
+Residual: the state directory belongs to the same uid as the agent, so the file is protected by the same tripwire-grade hardening as the other state-dir files, not by the root-owned sealed store. Verification and use are one path and no agent code runs between them, but a same-uid replacement in the gap between the read-back and Copilot's own read of the file is not prevented by a pathname check.
+
+The cloned workspace is deliberately not added to Copilot's `trustedFolders`: that would let any file in an untrusted repository register MCP servers and commands. The worker-owned file is loaded instead.
+
+`worker/squad-agent` (`watch`, `loop`, `triage`) is unchanged by this: it still passes the repository `.mcp.json` behind the digest gate, which pre-dates the direct-session change. It has the same exposure on an untrusted branch; see the adjacent finding in [security-report.md](security-report.md).
 ### PARITY vs strict watch/loop policy
 
 By default, watch/loop uses **PARITY** mode: the wrapper enforces the same single-word deny subset the old `squad --copilot-flags` path could effectively deliver. Multi-word deny rules are explicitly announced as not enforced on that path. They include rules such as `shell(git config)`, `shell(gh auth)`, `shell(gh api)`, `shell(git push)`, and `shell(gh pr)`.
