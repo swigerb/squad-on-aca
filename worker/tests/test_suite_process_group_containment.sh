@@ -170,6 +170,8 @@ fi
 # real run-tests.sh is never modified; only a throwaway copy is.
 # ---------------------------------------------------------------------------
 MUTATED_RUNNER="${WORK}/run-tests-mutated.sh"
+# The runner sources lib/platform.sh from its own directory, so the copy needs it.
+mkdir -p "${WORK}/lib" && cp "${TEST_DIR}/lib/platform.sh" "${WORK}/lib/platform.sh"
 sed -E 's/-- -"\$suite_pid"/"$suite_pid"/g' "$RUNNER" > "$MUTATED_RUNNER" 2>/dev/null || true
 
 if is_windows_git_bash; then

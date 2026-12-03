@@ -21,6 +21,13 @@
 # nothing must never print a green banner.
 set -uo pipefail
 
+# is_windows_git_bash lives in lib/platform.sh, next to this script (not under
+# SQUAD_ACA_TEST_DIR, which may be a throwaway directory of synthetic suites).
+# It is needed before the per-suite timeout is computed below.
+RUNNER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/platform.sh
+source "${RUNNER_DIR}/lib/platform.sh" || exit 1
+
 # SQUAD_ACA_TEST_DIR exists purely for testability: the harness self-test
 # (test_run_tests.sh) points the real runner at a throwaway directory of
 # synthetic suites. When it is unset the runner behaves exactly as before and
@@ -65,7 +72,24 @@ TEST_DIR="${SQUAD_ACA_TEST_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 #      surviving `tee`/`cat` did. The captured output is `cat`'d to this
 #      script's real stdout immediately after the suite is reaped, so suite
 #      announcements and assertion output are fully preserved in the log.
-SUITE_TIMEOUT_SECONDS="${SQUAD_ACA_TEST_SUITE_TIMEOUT:-120}"
+#
+# Per-suite timeout: SQUAD_ACA_TEST_SUITE_TIMEOUT always wins, on every host.
+# Set-but-empty counts as unset (the same as the `:-` expansion this used
+# before). With no override, Linux/CI keep 120s, but Windows Git Bash gets
+# 300s: it runs the same suites several times slower (test_model_pin.sh takes
+# about 131s there on its own, 25s on Linux) and was being killed mid-case at
+# 120s although it passes when given the time (issue #170). The effective value
+# and where it came from are printed in the summary.
+if [[ -n "${SQUAD_ACA_TEST_SUITE_TIMEOUT:-}" ]]; then
+  SUITE_TIMEOUT_SECONDS="$SQUAD_ACA_TEST_SUITE_TIMEOUT"
+  SUITE_TIMEOUT_SOURCE="SQUAD_ACA_TEST_SUITE_TIMEOUT"
+elif is_windows_git_bash; then
+  SUITE_TIMEOUT_SECONDS=300
+  SUITE_TIMEOUT_SOURCE="Windows Git Bash default"
+else
+  SUITE_TIMEOUT_SECONDS=120
+  SUITE_TIMEOUT_SOURCE="default"
+fi
 KILL_GRACE_SECONDS="${SQUAD_ACA_TEST_SUITE_KILL_GRACE:-10}"
 
 SKIP_EXIT_CODE=77
@@ -158,6 +182,7 @@ done
 echo ""
 echo "Suites: ${passed} passed, ${failed} failed, ${skipped} skipped."
 echo "Case skips (Windows Git Bash only): ${case_skips}"
+echo "Per-suite timeout: ${SUITE_TIMEOUT_SECONDS}s (${SUITE_TIMEOUT_SOURCE})"
 if [[ "$skipped" -gt 0 ]]; then
   echo "Skipped suites (NOT counted as passes):"
   for suite in "${skipped_suites[@]}"; do

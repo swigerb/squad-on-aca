@@ -177,6 +177,8 @@ rm -rf "$dir"
 #     with the override explicitly unset.
 dir="$(make_fixture_dir)"
 cp "$RUNNER" "${dir}/run-tests.sh"
+mkdir -p "${dir}/lib"
+cp "${TEST_DIR}/lib/platform.sh" "${dir}/lib/platform.sh"
 make_suite "$dir" "test_ok.sh" 0
 make_suite "$dir" "test_zbroken.sh" 1
 out="$(env -u SQUAD_ACA_TEST_DIR bash "${dir}/run-tests.sh" 2>&1)"
@@ -531,6 +533,72 @@ dir="$(make_fixture_dir)"
 run_runner_as Linux "$dir"
 assert_eq "1" "$RUNNER_RC" "skip_suite on Linux: an UNGUARDED call fails the run instead of hiding the suite"
 assert_contains "$RUNNER_OUT" "FAIL: skip_suite (no POSIX file modes) was reached on a host that is not Windows Git Bash" "skip_suite on Linux: says why it refused to skip"
+rm -rf "$dir"
+
+# --- Per-suite timeout default (issue #170) ---------------------------------
+# Windows Git Bash runs the same suites several times slower than Linux (the
+# full-suite run killed test_model_pin.sh at 120s although it passes in 131s),
+# so with no override it defaults to 300s; Linux/CI keep 120s; an explicit
+# SQUAD_ACA_TEST_SUITE_TIMEOUT wins on every host. The runner prints the
+# effective value in its summary, which is read from the variable the watchdog
+# loop itself compares against, so these run the real runner end to end.
+
+# run_runner_timeout_as <kernel> <fixture-dir> [timeout] -> sets RUNNER_OUT and RUNNER_RC.
+# Without <timeout> SQUAD_ACA_TEST_SUITE_TIMEOUT is UNSET, even if the caller's
+# environment has it; with it (including an empty string) the variable is set.
+run_runner_timeout_as() {
+  local stub
+  stub="$(make_uname_stub "$1")"
+  if [[ $# -ge 3 ]]; then
+    RUNNER_OUT="$(PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$2" SQUAD_ACA_TEST_SUITE_TIMEOUT="$3" bash "$RUNNER" 2>&1)"
+  else
+    RUNNER_OUT="$(unset SQUAD_ACA_TEST_SUITE_TIMEOUT; PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$2" bash "$RUNNER" 2>&1)"
+  fi
+  RUNNER_RC=$?
+}
+
+dir="$(make_fixture_dir)"
+make_suite "$dir" "test_ok.sh" 0
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir"
+assert_eq "0" "$RUNNER_RC" "timeout on Git Bash, variable unset: the run passes"
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 300s (Windows Git Bash default)" "timeout on Git Bash, variable unset: defaults to 300s and says why"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "timeout on Git Bash: the Suites: line keeps its exact format"
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir" ""
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 300s (Windows Git Bash default)" "timeout on Git Bash, variable set but empty: treated as unset, defaults to 300s"
+run_runner_timeout_as Linux "$dir"
+assert_eq "0" "$RUNNER_RC" "timeout on Linux, variable unset: the run passes"
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 120s (default)" "timeout on Linux, variable unset: stays at 120s"
+assert_not_contains "$RUNNER_OUT" "300s" "timeout on Linux, variable unset: the Windows default does not leak in"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "timeout on Linux: the Suites: line keeps its exact format"
+run_runner_timeout_as Linux "$dir" ""
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 120s (default)" "timeout on Linux, variable set but empty: treated as unset, stays at 120s"
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir" 45
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 45s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Git Bash, explicit 45: the explicit value wins over the Windows default"
+run_runner_timeout_as Linux "$dir" 600
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 600s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Linux, explicit 600: the explicit value wins over the 120s default"
+rm -rf "$dir"
+
+# The explicit value is also what the watchdog enforces on Git Bash, not just
+# what is printed: a hang is killed at 1s rather than waiting out the 300s default.
+dir="$(make_fixture_dir)"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'sleep 9999\n'
+} > "${dir}/test_hangs.sh"
+chmod +x "${dir}/test_hangs.sh"
+stub="$(make_uname_stub MINGW64_NT-10.0-26300)"
+hang_start=$(date +%s)
+out="$(PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$dir" SQUAD_ACA_TEST_SUITE_TIMEOUT=1 SQUAD_ACA_TEST_SUITE_KILL_GRACE=1 bash "$RUNNER" 2>&1)"
+hang_duration=$(( $(date +%s) - hang_start ))
+assert_contains "$out" "FAIL: test_hangs.sh did not finish within 1s and was killed" "timeout on Git Bash, explicit 1: the watchdog enforces the explicit value, not the 300s default"
+assert_contains "$out" "Per-suite timeout: 1s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Git Bash, explicit 1: the summary reports the value that was enforced"
+if (( hang_duration > 15 )); then
+  echo "FAIL: timeout on Git Bash, explicit 1: the hang took ${hang_duration}s to be killed -- the Windows default overrode the explicit value (expected <= 15s)"
+  TESTS_RUN=$((TESTS_RUN + 1)); TESTS_FAILED=$((TESTS_FAILED + 1))
+else
+  echo "ok - timeout on Git Bash, explicit 1: the hang was killed in ${hang_duration}s, far inside the 300s default"
+  TESTS_RUN=$((TESTS_RUN + 1))
+fi
 rm -rf "$dir"
 
 # 15. The synthetic fixtures must never leak into the real test directory.
