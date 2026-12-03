@@ -27,9 +27,10 @@
  * makes "local and remote apply the same policy semantics" a structural fact
  * rather than a claim.
  *
- * WHAT THE COPILOT CLI ACTUALLY GIVES US (verified against @github/copilot
- * 1.0.116, the version pinned in worker/Dockerfile, via `copilot help
- * permissions`; 1.0.69-2 gave the same answers for everything below)
+ * WHAT THE COPILOT CLI ACTUALLY GIVES US (verified against Copilot CLI
+ * 1.0.119, the version pinned in worker/Dockerfile, via `copilot help
+ * permissions`; 1.0.116 and 1.0.69-2 gave the same answers for everything
+ * below)
  * ---------------------------------------------------------------------------
  *   * `--deny-tool <pattern>` with patterns `shell(cmd)`, `write`,
  *     `<mcp-server>(tool)` and `url(...)`. "Denial rules always take precedence
@@ -862,7 +863,7 @@ function resolvePolicy(input) {
   }
 
   // ENABLE_GITHUB_REMOTE. Copilot CLI 1.0.103 retired the `--remote` /
-  // `--no-remote` startup flags; 1.0.116 refuses to start with either ("--remote
+  // `--no-remote` startup flags; 1.0.116+ refuses to start with either ("--remote
   // was removed. Use /remote on in a session"). Incoming remote CONTROL is now
   // an in-session (/remote on) or /environments setting with no startup flag,
   // so a headless container cannot opt in to it. Issue #171 re-checked 1.0.116

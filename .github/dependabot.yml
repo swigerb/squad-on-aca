@@ -32,8 +32,8 @@ updates:
   # by the worker-image CI job. A Dependabot npm update would rewrite the lock
   # with registry-specific `resolved` URLs.
 
-  # worker/Dockerfile base image (digest-pinned). The Squad bundle, @github/copilot
-  # and squad-hub pins are ARG/npm values Dependabot cannot see; they are asserted
+  # worker/Dockerfile base image (digest-pinned).   The Squad and Copilot CLI release
+    # bundles and the squad-hub pin are ARG/npm values Dependabot cannot see; they are asserted
   # by scripts/validate.ps1 and refreshed by hand with compatibility evidence.
   # worker/images/python is intentionally not listed: its FROM lines are private
   # ACR references with recorded image evidence (config/image-evidence).

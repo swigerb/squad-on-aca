@@ -4,6 +4,7 @@ FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4b
 ENV DEBIAN_FRONTEND=noninteractive \
     CI=true \
     COPILOT_AUTO_UPDATE=false \
+    COPILOT_PKG_CACHE_HOME=/opt/copilot-pkg \
     SQUAD_MODE=smoke \
     WORKDIR=/workspace
 
@@ -83,6 +84,22 @@ ARG SQUAD_HUB_SPEC=squad-hub@0.7.3
 ARG SQUAD_VERSION=2.0.0
 ARG SQUAD_SHA256=fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f
 
+# Copilot CLI (issue #169). Installed from the official github/copilot-cli
+# GitHub release, NOT from npm, for the same reason as Squad above: the
+# approved Microsoft npm proxy lags upstream (1.0.119 was released upstream
+# while the proxy's newest version was still a 1.0.117 prerelease), and the
+# standalone binary is the same CLI the npm package wraps. COPILOT_SHA256 is
+# the value published in the release's SHA256SUMS.txt for
+# copilot-linux-x64.tar.gz; a mismatch fails the build. The pin is independent
+# of Squad/squad-hub and is re-verified against `copilot help permissions` and
+# `copilot --help` whenever it changes: for 1.0.119 against 1.0.116, the only
+# differences were wording for --disable-mcp-server matching and for session
+# approvals surviving resume, neither of which this worker uses; deny still
+# wins over every allow including --allow-all-tools, and --sync-session,
+# --no-ask-user and --no-auto-update are unchanged.
+ARG COPILOT_VERSION=1.0.119
+ARG COPILOT_SHA256=196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745fce
+
 # OS SECURITY UPDATES AND THE CLIs (issue #159). The base digest is pinned, but
 # Debian ships security fixes faster than the official node image is rebuilt:
 # the 2026-12-02 scan of the 033ba4d worker (base digest current that day) found
@@ -105,16 +122,8 @@ RUN apt-get update \
     && curl -sL https://aka.ms/InstallAzureCLIDeb | bash \
     && npm config set fetch-retries 5 \
     && npm config set fetch-retry-maxtimeout 120000 \
-    # Copilot CLI is pinned independently of the Squad bump. 1.0.116 is the
-    # latest stable on the approved package feed; the permission semantics
-    # worker/lib/agent-policy.js relies on (deny beats every allow including
-    # --allow-all-tools, --allow-all-tools kept for non-interactive runs, no
-    # extra permission flags) were re-read from `copilot help permissions` of
-    # 1.0.116 against the previously reviewed 1.0.69-2 -- see issue #163. It
-    # is re-verified when this pin changes, not as a side effect of changing
-    # Squad/squad-hub. Squad itself is no longer an npm install; see the
-    # release-bundle RUN below.
-    && npm install -g @github/copilot@1.0.116 \
+    # Neither Copilot CLI nor Squad is an npm install any more; see the
+    # release-bundle RUNs below (COPILOT_VERSION / SQUAD_VERSION).
     # Record what was asked for, so a running container can be ASKED which
     # squad-hub it has rather than guessed at -- including "none".
     && printf '%s\n' "$SQUAD_HUB_SPEC" > /etc/squad-hub-spec \
@@ -200,6 +209,42 @@ RUN set -eu \
     && ln -sfn /opt/squad/squad /usr/local/bin/squad \
     && test "$(squad --version 2>/dev/null | tr -d '[:space:]' | sed 's/^v//')" = "${SQUAD_VERSION}"
 
+# Copilot CLI from the checksum-verified release binary (issue #169; see the
+# COPILOT_VERSION/COPILOT_SHA256 comment above). Same shape as the Squad RUN:
+# download to a file, verify, THEN extract; root-owned with every write bit
+# stripped. COPILOT_AUTO_UPDATE=false (ENV above) keeps it from replacing
+# itself at runtime, and the version check runs with --no-auto-update so the
+# build proves the pinned binary, not a cached newer one, is what answers.
+#
+# The binary is a single-executable loader: on first run it unpacks its real
+# JavaScript package (~330 MB) into a cache directory and runs it from there.
+# Left to its default that cache is $HOME/.cache/copilot/pkg -- owned and
+# writable by the runtime user, so an agent could edit the policy code a later
+# Copilot run in the same container executes. COPILOT_PKG_CACHE_HOME (ENV
+# above) is the loader's first-choice package location, so the package is
+# unpacked HERE, at build time, as root, then made root-owned and read-only;
+# at runtime the loader finds it complete and never writes to $HOME. Verified
+# for 1.0.119: a planted ~/.cache/copilot/pkg and ~/.copilot/pkg (same version
+# and a higher one) are ignored. worker/tests/image-smoke.sh asserts both.
+RUN set -eu \
+    && copilot_tar="/tmp/copilot-linux-x64.tar.gz" \
+    && curl -fsSL --retry 5 --retry-delay 5 -o "$copilot_tar" \
+         "https://github.com/github/copilot-cli/releases/download/v${COPILOT_VERSION}/copilot-linux-x64.tar.gz" \
+    && echo "${COPILOT_SHA256}  ${copilot_tar}" | sha256sum -c - \
+    && mkdir -p "/opt/copilot-${COPILOT_VERSION}" \
+    && tar -xzf "$copilot_tar" -C "/opt/copilot-${COPILOT_VERSION}" --no-same-owner \
+    && rm -f "$copilot_tar" \
+    && test -x "/opt/copilot-${COPILOT_VERSION}/copilot" \
+    && chown -R root:root "/opt/copilot-${COPILOT_VERSION}" \
+    && chmod -R a-w "/opt/copilot-${COPILOT_VERSION}" \
+    && ln -sfn "/opt/copilot-${COPILOT_VERSION}" /opt/copilot \
+    && ln -sfn /opt/copilot/copilot /usr/local/bin/copilot \
+    && test "$(copilot --no-auto-update --version 2>/dev/null | head -n 1)" = "GitHub Copilot CLI ${COPILOT_VERSION}." \
+    && test -f "${COPILOT_PKG_CACHE_HOME}/pkg/linux-x64/${COPILOT_VERSION}/.extraction-complete" \
+    && chown -R root:root "$COPILOT_PKG_CACHE_HOME" \
+    && chmod -R a-w "$COPILOT_PKG_CACHE_HOME" \
+    && rm -rf /root/.copilot /root/.cache/copilot
+
 # BUILD CONTEXT IS THE REPOSITORY ROOT, not worker/. It has to be: the image
 # must carry config/sandbox-classes.json, which lives outside worker/, and a
 # COPY cannot reach above its context. scripts/deploy.ps1 therefore builds with
@@ -240,8 +285,8 @@ RUN set -eu \
 # already drops squad to "other" (no write bit via the chmod pass below); the
 # explicit `chmod -R a-w` after it is belt-and-suspenders so this holds even if
 # a future COPY/RUN edit here accidentally reintroduces an owner- or group-
-# writable file. The thing being protected (`copilot`, installed by
-# `npm install -g` as root, a few RUN steps above) is already root-owned; nothing
+# writable file. The thing being protected (`copilot`, installed from its
+# release binary as root, a few RUN steps above) is already root-owned; nothing
 # executed on its behalf may be weaker than that. Every RUN in this Dockerfile
 # runs as root (there is no USER instruction until the runtime drop inside
 # entrypoint.sh), so chown=root:root here, and the root-run sed/chmod pass

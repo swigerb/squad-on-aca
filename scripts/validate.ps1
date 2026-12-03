@@ -6489,15 +6489,41 @@ if (-not (Test-Path $workerDockerfileLayout)) {
         Add-Fail "worker/Dockerfile must chown the Squad bundle root:root and strip every write bit (chmod -R a-w) so the runtime users cannot modify it (issue #148)"
     }
 
-    # The Copilot CLI pin is DELIBERATELY independent of the squad-cli/squad-hub
-    # bump above (see the Dockerfile's own comment on the npm install line) --
-    # this assertion exists so that a future squad-cli/squad-hub bump cannot
-    # accidentally also bump this pin without a fresh compatibility check, not
-    # to force it to change here.
-    if ($dockerfileText -match '@github/copilot@1\.0\.116\b(?![-.\w])') {
-        Add-Pass "worker/Dockerfile installs @github/copilot@1.0.116, unchanged by the squad-cli/squad-hub bump in issue #114"
+    # Issue #169: the Copilot CLI pin is DELIBERATELY independent of the
+    # squad-cli/squad-hub pins above, and is installed like Squad: from the
+    # official github/copilot-cli release binary, version- and SHA-256-pinned,
+    # verified with `sha256sum -c` before extraction, root-owned and read-only.
+    # A changed pin must come with a fresh `copilot help permissions` re-read
+    # (worker/lib/agent-policy.js), so this asserts the exact reviewed values.
+    $expectedCopilotVersion = '1.0.119'
+    $expectedCopilotSha256 = '196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745fce'
+    if ($dockerfileText -match "(?m)^ARG COPILOT_VERSION=$([regex]::Escape($expectedCopilotVersion))\s*$" -and
+        $dockerfileText -match "(?m)^ARG COPILOT_SHA256=$expectedCopilotSha256\s*$") {
+        Add-Pass "worker/Dockerfile pins Copilot CLI $expectedCopilotVersion and the copilot-linux-x64.tar.gz SHA-256 published for it (issue #169)"
     } else {
-        Add-Fail "worker/Dockerfile does not install @github/copilot@1.0.116; this pin is independent of issue #114's squad-cli/squad-hub bump and should not have moved alongside it"
+        Add-Fail "worker/Dockerfile must pin ARG COPILOT_VERSION=$expectedCopilotVersion and ARG COPILOT_SHA256=$expectedCopilotSha256 (issue #169); a different pin needs a fresh 'copilot help permissions' review"
+    }
+    $copilotSumIdx = $dockerfileText.IndexOf('echo "${COPILOT_SHA256}  ${copilot_tar}" | sha256sum -c -')
+    $copilotTarIdx = $dockerfileText.IndexOf('tar -xzf "$copilot_tar"')
+    if ($copilotSumIdx -ge 0 -and $copilotTarIdx -gt $copilotSumIdx -and
+        $dockerfileText -match 'https://github\.com/github/copilot-cli/releases/download/v\$\{COPILOT_VERSION\}/copilot-linux-x64\.tar\.gz' -and
+        $dockerfileText -match 'chown -R root:root "/opt/copilot-\$\{COPILOT_VERSION\}"' -and
+        $dockerfileText -match 'chmod -R a-w "/opt/copilot-\$\{COPILOT_VERSION\}"') {
+        Add-Pass "worker/Dockerfile verifies the Copilot CLI release binary with 'sha256sum -c' before extracting it and installs it root-owned and read-only"
+    } else {
+        Add-Fail "worker/Dockerfile must download copilot-linux-x64.tar.gz from the github/copilot-cli v`${COPILOT_VERSION} release, run 'sha256sum -c' BEFORE extracting it, and install /opt/copilot-`${COPILOT_VERSION} root-owned with every write bit stripped (issue #169)"
+    }
+    if ($dockerfileText -match '(?m)^\s+COPILOT_PKG_CACHE_HOME=/opt/copilot-pkg \\' -and
+        $dockerfileText -match 'chown -R root:root "\$COPILOT_PKG_CACHE_HOME"' -and
+        $dockerfileText -match 'chmod -R a-w "\$COPILOT_PKG_CACHE_HOME"') {
+        Add-Pass "worker/Dockerfile unpacks the Copilot CLI package at build time into the root-owned, read-only COPILOT_PKG_CACHE_HOME, not a user-writable `$HOME cache"
+    } else {
+        Add-Fail "worker/Dockerfile must set ENV COPILOT_PKG_CACHE_HOME=/opt/copilot-pkg and chown/chmod it root-owned and read-only after the build-time extraction; otherwise the release binary unpacks its package into the runtime user's writable `$HOME/.cache (issue #169)"
+    }
+    if ($dockerfileText -match '@github/copilot@') {
+        Add-Fail "worker/Dockerfile still installs @github/copilot from npm; issue #169 replaced it with the checksum-verified release binary"
+    } else {
+        Add-Pass "worker/Dockerfile no longer installs @github/copilot from npm (issue #169)"
     }
 }
 
