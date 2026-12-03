@@ -744,10 +744,10 @@ aca sandbox delete -l name=squad-<session> --yes
 1. Build the image:
 
 ```powershell
-az account set --subscription 3898b8ea-c676-4b43-95fc-d38425627d74
-az acr build --registry acrsquadacah81u42kq `
+az account set --subscription 44847a42-6b69-4e6c-b7e5-ce7140469dd6
+az acr build --registry acrsquadacazpoq5nml `
   --image "squad-worker-python:<tag>" worker/images/python
-az acr repository show --name acrsquadacah81u42kq `
+az acr repository show --name acrsquadacazpoq5nml `
   --image "squad-worker-python:<tag>" --query digest -o tsv
 ```
 
@@ -767,6 +767,7 @@ Useful switches:
 | `-AdditionalTools a,b` | Probe extra tools beyond the declared list. |
 | `-KeepDisk` | Leave the disk behind for reuse by real sessions. |
 | `-DiskLabel <name>` | Reuse or create a disk under a specific label. |
+| `-Region <region>` | Data-plane region of the sandbox group (default `centralus`). Passed explicitly so a different region in your local `aca config` cannot cause `SandboxGroupNotFound`. |
 
 4. Confirm the offline check and gates:
 
@@ -781,7 +782,7 @@ Cleanup after an interrupted probe:
 
 ```powershell
 $aca = "C:\Users\<you>\.aca\bin\aca.exe"
-$c = @("-s", "<sub>", "-g", "rg-squad-aca-dev-centralus", "--sandbox-group", "sbg-squad-aca")
+$c = @("-s", "<sub>", "-g", "rg-squad-aca-dev-centralus", "--sandbox-group", "sbg-squad-aca", "--region", "centralus")
 & $aca @c sandbox list -o json
 & $aca @c sandbox delete --id <sandbox id> --yes
 & $aca @c sandboxgroup disk list -o json

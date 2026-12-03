@@ -36,7 +36,7 @@
     "squad-worker image this repository builds; sandbox-python-3-12 pins",
     "squad-worker-python, built from worker/images/python/Dockerfile, which",
     "extends that same worker by digest and adds CPython 3.12 (observed live as",
-    "3.12.13), jq and make. Both therefore still carry the entrypoint, the",
+    "3.12.16), jq and make. Both therefore still carry the entrypoint, the",
     "capability preflight and the dispatch core, so a sandbox worker is still a",
     "Squad worker.",
     "",
@@ -106,11 +106,11 @@
     {
       "id": "sandbox-node-lts",
       "approved": true,
-      "description": "Node/JavaScript toolchain with private-registry auth. Pinned by digest to the squad-worker image this repository builds. Its tools list is what the pinned image was observed to provide (config/image-evidence/sha256-266a8c...json): jq, make and pnpm were claimed here before anything checked, and are not in the image, so they were removed rather than papered over. Its distinguishing capability over the default worker is NODE_AUTH_TOKEN/NPM_TOKEN plus a default-deny egress policy.",
+      "description": "Node/JavaScript toolchain with private-registry auth. Pinned by digest to the squad-worker image this repository builds. Its tools list is what the pinned image was observed to provide (config/image-evidence/sha256-4a14c3...json): jq, make and pnpm were claimed here before anything checked, and are not in the image, so they were removed rather than papered over. Its distinguishing capability over the default worker is NODE_AUTH_TOKEN/NPM_TOKEN plus a default-deny egress policy.",
       "image": {
-        "reference": "acrsquadacah81u42kq.azurecr.io/squad-worker",
-        "tag": "9972cf4",
-        "digest": "sha256:266a8c319862565a2ae92f412115cca324c90c1ac228f5fb754a8c0eb0fdc3f3",
+        "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker",
+        "tag": "6179b4a",
+        "digest": "sha256:4a14c3ca9098aa3274c2eb43f2bfe6c17eef20cff2b95901275afab1d0294c04",
         "pinned": true
       },
       "imageHintAliases": [
@@ -156,11 +156,11 @@
     {
       "id": "sandbox-python-3-12",
       "approved": true,
-      "description": "Python 3.12 toolchain. Pinned by digest to squad-worker-python, built from worker/images/python/Dockerfile: it extends the squad-worker image by digest and adds CPython 3.12 plus jq and make, so the Squad entrypoint, capability preflight and dispatch core are unchanged. Every tool below was observed inside this exact digest (config/image-evidence/sha256-748bcf...json), where python3 reported 3.12.13. This class is what makes capability routing mean something: a repository that needs Python now gets an image that has Python. It also carries a default-deny egress policy that permits the Python package indexes.",
+      "description": "Python 3.12 toolchain. Pinned by digest to squad-worker-python, built from worker/images/python/Dockerfile: it extends the squad-worker image by digest and adds CPython 3.12 plus jq and make, so the Squad entrypoint, capability preflight and dispatch core are unchanged. Every tool below was observed inside this exact digest (config/image-evidence/sha256-0cca16...json), where python3 reported 3.12.16. This class is what makes capability routing mean something: a repository that needs Python now gets an image that has Python. It also carries a default-deny egress policy that permits the Python package indexes.",
       "image": {
-        "reference": "acrsquadacah81u42kq.azurecr.io/squad-worker-python",
-        "tag": "9972cf4-py312",
-        "digest": "sha256:748bcf3257e3e576f988845fbba005c8937fa645c97fe57c1ab02c7438b69131",
+        "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker-python",
+        "tag": "6179b4a-py312",
+        "digest": "sha256:0cca16787491b0dfd6350c3cc3ff4d91350c6eb4bd85e305230e3832475d4780",
         "pinned": true
       },
       "imageHintAliases": [

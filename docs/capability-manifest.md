@@ -233,13 +233,13 @@ Evidence file shape:
 {
   "schemaVersion": 1,
   "image": {
-    "reference": "acrsquadacah81u42kq.azurecr.io/squad-worker-python",
-    "digest": "sha256:748bcf32..."
+    "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker-python",
+    "digest": "sha256:0cca1678..."
   },
   "verifiedAt": "2025-06-05T00:00:00Z",
   "method": "aca-sandbox-exec: command -v <tool> inside a sandbox booted from the pinned digest",
   "tools": { "present": ["bash", "..."], "absent": ["pnpm"] },
-  "toolVersions": { "python3": "Python 3.12.13" }
+  "toolVersions": { "python3": "Python 3.12.16" }
 }
 ```
 
