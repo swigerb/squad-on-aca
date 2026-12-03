@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "image": {
+    "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker",
+    "digest": "sha256:4a14c3ca9098aa3274c2eb43f2bfe6c17eef20cff2b95901275afab1d0294c04"
+  },
+  "verifiedAt": "2026-12-03T15:47:45Z",
+  "method": "aca sandbox exec: 'command -v <tool>' inside a sandbox created from this digest (scripts/verify-image-tools.ps1)",
+  "tools": {
+    "present": [
+      "bash",
+      "curl",
+      "git",
+      "node",
+      "npm",
+      "sh",
+      "yarn"
+    ],
+    "absent": []
+  },
+  "toolVersions": {
+    "bash": "GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)",
+    "git": "git version 2.39.5",
+    "node": "v24.23.0",
+    "npm": "11.21.3",
+    "yarn": "1.22.22",
+    "squad-bundle": "2.0.0 (linux-x64, /opt/squad/BUNDLE-INFO.json)"
+  }
+}

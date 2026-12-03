@@ -56,6 +56,10 @@
 .PARAMETER DiskId
     Reuse an existing sandbox disk instead of creating (and deleting) one.
 
+.PARAMETER Region
+    Data-plane region of the sandbox group. Passed explicitly to every aca call
+    so the operator's local `aca config` region cannot redirect the probe.
+
 .PARAMETER KeepDisk
     Keep the disk this run created and print its id. Without this, every disk
     and sandbox the run created is deleted before it returns -- a leaked
@@ -70,10 +74,11 @@ param(
     [string]$CatalogPath,
     [string]$EvidenceDir,
     [string]$AcaPath = "$env:USERPROFILE\.aca\bin\aca.exe",
-    [string]$Registry = "acrsquadacah81u42kq",
-    [string]$Subscription = "3898b8ea-c676-4b43-95fc-d38425627d74",
+    [string]$Registry = "acrsquadacazpoq5nml",
+    [string]$Subscription = "44847a42-6b69-4e6c-b7e5-ce7140469dd6",
     [string]$ResourceGroup = "rg-squad-aca-dev-centralus",
     [string]$SandboxGroup = "sbg-squad-aca",
+    [string]$Region = "centralus",
     [string[]]$AdditionalTools = @(),
     [string]$DiskId,
     [switch]$KeepDisk
@@ -145,7 +150,11 @@ function Invoke-Aca {
 }
 
 function Get-CommonAcaArgs {
-    return @("-s", $Subscription, "-g", $ResourceGroup, "--sandbox-group", $SandboxGroup)
+    # --region is explicit: the data-plane endpoint is regional, and the aca
+    # CLI otherwise falls back to whatever region the operator's local
+    # `aca config` holds, which 404s (SandboxGroupNotFound) for a group in
+    # another region.
+    return @("-s", $Subscription, "-g", $ResourceGroup, "--sandbox-group", $SandboxGroup, "--region", $Region)
 }
 
 function New-UtcStamp {
