@@ -145,13 +145,18 @@ assert_ge "$CASE_DURATION" "$LOWER_BOUND_SECONDS" \
 assert_le "$CASE_DURATION" "$UPPER_BOUND_SECONDS" \
   "grandchild hang: the run finished around the configured bound (${CASE_DURATION}s <= ${UPPER_BOUND_SECONDS}s), not the old 10-minute step backstop or a 6-hour default"
 
-sleep 1
-ORPHANS="$(pgrep -f "$CASE_MARKER_FILE" 2>/dev/null || true)"
-assert_eq "" "$ORPHANS" \
-  "grandchild hang: no descendant (tee/cat/sleep) tagged with this run's marker survives -- the exact orphan shape GitHub's own job cleanup reported on the rejected proof run"
-# Best-effort belt-and-suspenders sweep so a failure above still leaves the
-# machine/runner clean.
-[[ -n "$ORPHANS" ]] && kill -KILL $ORPHANS 2>/dev/null
+if is_windows_git_bash; then
+  # Git Bash ships no pgrep/pkill, so this check would pass vacuously.
+  skip_case "no pgrep/pkill" "grandchild hang: no descendant (tee/cat/sleep) tagged with this run's marker survives"
+else
+  sleep 1
+  ORPHANS="$(pgrep -f "$CASE_MARKER_FILE" 2>/dev/null || true)"
+  assert_eq "" "$ORPHANS" \
+    "grandchild hang: no descendant (tee/cat/sleep) tagged with this run's marker survives -- the exact orphan shape GitHub's own job cleanup reported on the rejected proof run"
+  # Best-effort belt-and-suspenders sweep so a failure above still leaves the
+  # machine/runner clean.
+  [[ -n "$ORPHANS" ]] && kill -KILL $ORPHANS 2>/dev/null
+fi
 
 # ---------------------------------------------------------------------------
 # MUTATION PROOF: disable the process-GROUP signal (the actual containment
@@ -165,9 +170,13 @@ assert_eq "" "$ORPHANS" \
 # real run-tests.sh is never modified; only a throwaway copy is.
 # ---------------------------------------------------------------------------
 MUTATED_RUNNER="${WORK}/run-tests-mutated.sh"
+# The runner sources lib/platform.sh from its own directory, so the copy needs it.
+mkdir -p "${WORK}/lib" && cp "${TEST_DIR}/lib/platform.sh" "${WORK}/lib/platform.sh"
 sed -E 's/-- -"\$suite_pid"/"$suite_pid"/g' "$RUNNER" > "$MUTATED_RUNNER" 2>/dev/null || true
 
-if [[ -s "$MUTATED_RUNNER" ]] && ! grep -q -- '-- -"\$suite_pid"' "$MUTATED_RUNNER"; then
+if is_windows_git_bash; then
+  skip_case "no pgrep/pkill" "MUTATION PROOF: single-PID kill leaves the tee/cat/sleep grandchild running"
+elif [[ -s "$MUTATED_RUNNER" ]] && ! grep -q -- '-- -"\$suite_pid"' "$MUTATED_RUNNER"; then
   chmod +x "$MUTATED_RUNNER"
   dir="$(make_fixture_dir)"
   MUT_MARKER_FILE="${WORK}/orphan-mutation-marker-$$-${RANDOM}.log"

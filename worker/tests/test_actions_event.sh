@@ -50,9 +50,17 @@ assert_eq "7" "$(printf '%s' "$out" | field issueNumber)" "and carries the issue
 
 comment='{"action":"created","issue":{"number":9,"state":"open"},"comment":{"body":"/squad fix the flaky test","user":{"login":"swigerb","type":"User"},"author_association":"OWNER"}}'
 out="$(resolve issue_comment "$comment")"
-assert_eq "true" "$(printf '%s' "$out" | field dispatch)" "a comment carrying the command prefix dispatches"
-assert_eq "command-comment" "$(printf '%s' "$out" | field reason)" "named as a command comment"
-assert_eq "fix the flaky test" "$(printf '%s' "$out" | field prompt)" "the prompt is the text AFTER the command, so the session gets the instruction and not the command word"
+if is_windows_git_bash; then
+  # MSYS rewrites the `/squad` argument resolve() passes to node into a
+  # `C:/Program Files/Git/squad` path, so the prefix never matches.
+  skip_case "MSYS path translation" "a comment carrying the command prefix dispatches"
+  skip_case "MSYS path translation" "named as a command comment"
+  skip_case "MSYS path translation" "the prompt is the text AFTER the command, so the session gets the instruction and not the command word"
+else
+  assert_eq "true" "$(printf '%s' "$out" | field dispatch)" "a comment carrying the command prefix dispatches"
+  assert_eq "command-comment" "$(printf '%s' "$out" | field reason)" "named as a command comment"
+  assert_eq "fix the flaky test" "$(printf '%s' "$out" | field prompt)" "the prompt is the text AFTER the command, so the session gets the instruction and not the command word"
+fi
 
 # ---------------------------------------------------------------------------
 # THE LOOP BREAK. This is the assertion that keeps a billed runaway from
@@ -86,7 +94,11 @@ prefixy='{"action":"created","issue":{"number":9,"state":"open"},"comment":{"bod
 assert_eq "false" "$(resolve issue_comment "$prefixy" | field dispatch)" "a longer word that merely STARTS with the command does not dispatch"
 
 bare='{"action":"created","issue":{"number":9,"state":"open"},"comment":{"body":"/squad","user":{"login":"swigerb","type":"User"},"author_association":"OWNER"}}'
-assert_eq "true" "$(resolve issue_comment "$bare" | field dispatch)" "the bare command with no arguments still dispatches"
+if is_windows_git_bash; then
+  skip_case "MSYS path translation" "the bare command with no arguments still dispatches"
+else
+  assert_eq "true" "$(resolve issue_comment "$bare" | field dispatch)" "the bare command with no arguments still dispatches"
+fi
 
 wrong_label='{"action":"labeled","label":{"name":"bug"},"issue":{"number":7,"state":"open"},"sender":{"login":"swigerb"}}'
 out="$(resolve issues "$wrong_label")"
@@ -164,8 +176,13 @@ out="$(resolve issues "$labeled")"
 assert_eq "swigerb" "$(printf '%s' "$out" | field requester)" "a label dispatch records WHO asked, so the resulting commits can credit them instead of appearing from nowhere"
 
 out="$(resolve issue_comment "$comment")"
-assert_eq "swigerb" "$(printf '%s' "$out" | field requester)" "a command dispatch records the commenter as the requester"
-assert_eq "command" "$(printf '%s' "$out" | field trigger)" "and records WHICH form triggered it"
+if is_windows_git_bash; then
+  skip_case "MSYS path translation" "a command dispatch records the commenter as the requester"
+  skip_case "MSYS path translation" "and records WHICH form triggered it"
+else
+  assert_eq "swigerb" "$(printf '%s' "$out" | field requester)" "a command dispatch records the commenter as the requester"
+  assert_eq "command" "$(printf '%s' "$out" | field trigger)" "and records WHICH form triggered it"
+fi
 
 mention='{"action":"created","issue":{"number":9,"state":"open"},"comment":{"body":"@squad-on-aca-control-plane please fix the flaky test","user":{"login":"swigerb","type":"User"},"author_association":"OWNER"}}'
 out="$(resolve issue_comment "$mention")"
@@ -196,14 +213,19 @@ assert_eq "false" "$(printf '%s' "$no_bot" | field dispatch)" "with NO bot login
 # will assign to a member", and squad-triage.yml fires on exactly that name.
 # Measured on this repository: applying it fired Squad's triage within TEN
 # SECONDS, adding squad:lead and go:needs-research alongside the ACA dispatch.
-default_label="$(node -e 'process.stdout.write(require("/tmp/mod.js").DEFAULT_TRIGGER_LABEL)' 2>/dev/null || node -e "process.stdout.write(require('${MODULE}').DEFAULT_TRIGGER_LABEL)")"
-assert_ne "squad" "$default_label" "the default trigger label is NOT 'squad' -- that is Squad's own triage inbox, and reusing it makes one label mean both 'Lead, please route this' and 'spend money running a remote container'"
+if is_windows_git_bash; then
+  skip_case "MSYS vs native path form" "the default trigger label is NOT 'squad' -- that is Squad's own triage inbox, and reusing it makes one label mean both 'Lead, please route this' and 'spend money running a remote container'"
+  skip_case "MSYS vs native path form" "the default trigger label is not in the 'squad:' namespace either, because squad-issue-assign.yml treats every squad:* label as a member assignment"
+else
+  default_label="$(node -e 'process.stdout.write(require("/tmp/mod.js").DEFAULT_TRIGGER_LABEL)' 2>/dev/null || node -e "process.stdout.write(require('${MODULE}').DEFAULT_TRIGGER_LABEL)")"
+  assert_ne "squad" "$default_label" "the default trigger label is NOT 'squad' -- that is Squad's own triage inbox, and reusing it makes one label mean both 'Lead, please route this' and 'spend money running a remote container'"
 
-case "$default_label" in
-  squad:*) is_member_ns=yes ;;
-  *) is_member_ns=no ;;
-esac
-assert_eq "no" "$is_member_ns" "the default trigger label is not in the 'squad:' namespace either, because squad-issue-assign.yml treats every squad:* label as a member assignment"
+  case "$default_label" in
+    squad:*) is_member_ns=yes ;;
+    *) is_member_ns=no ;;
+  esac
+  assert_eq "no" "$is_member_ns" "the default trigger label is not in the 'squad:' namespace either, because squad-issue-assign.yml treats every squad:* label as a member assignment"
+fi
 
 squad_label='{"action":"labeled","label":{"name":"squad"},"issue":{"number":7,"state":"open"},"sender":{"login":"swigerb"}}'
 printf '%s' "$squad_label" >"${WORK}/event.json"
@@ -234,9 +256,15 @@ assert_eq "label-applied" "$(printf '%s' "$out" | field reason)" "and it dispatc
 # the obvious name for a slash command if upstream Squad ever adds one -- the
 # same shape as the `squad` LABEL collision that fired Squad's triage workflow
 # on every ACA dispatch.
-default_prefix="$(node -e "process.stdout.write(require('${MODULE}').DEFAULT_COMMAND_PREFIX)")"
-assert_ne "/squad" "$default_prefix" "the default command prefix is NOT '/squad' -- that names the ordinary Squad coordinator agent in .github/agents/, which does not dispatch to ACA"
-assert_eq "/squad-aca" "$default_prefix" "the default command prefix is '/squad-aca', matching the trigger label so both ways of asking for a remote session use the same word"
+if is_windows_git_bash; then
+  # `${MODULE}` is an MSYS-style /c/... path that native Windows node cannot require().
+  skip_case "MSYS vs native path form" "the default command prefix is NOT '/squad' -- that names the ordinary Squad coordinator agent in .github/agents/, which does not dispatch to ACA"
+  skip_case "MSYS vs native path form" "the default command prefix is '/squad-aca', matching the trigger label so both ways of asking for a remote session use the same word"
+else
+  default_prefix="$(node -e "process.stdout.write(require('${MODULE}').DEFAULT_COMMAND_PREFIX)")"
+  assert_ne "/squad" "$default_prefix" "the default command prefix is NOT '/squad' -- that names the ordinary Squad coordinator agent in .github/agents/, which does not dispatch to ACA"
+  assert_eq "/squad-aca" "$default_prefix" "the default command prefix is '/squad-aca', matching the trigger label so both ways of asking for a remote session use the same word"
+fi
 
 plain_squad='{"action":"created","issue":{"number":9,"state":"open"},"comment":{"body":"/squad fix the flaky test","user":{"login":"swigerb","type":"User"},"author_association":"OWNER"}}'
 printf '%s' "$plain_squad" >"${WORK}/event.json"

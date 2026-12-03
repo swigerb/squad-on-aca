@@ -180,9 +180,14 @@ assert_eq "1" "$([[ -f "${IMAGE_LIB}/proc-isolation-probe.sh" ]] && echo 1 || ec
   "image layout (T9): worker/lib/proc-isolation-probe.sh is staged at /usr/local/lib/squad-on-aca, the path worker/entrypoint.sh sources in the image"
 assert_eq "1" "$([[ -x "${IMAGE_LIB}/proc-isolation-probe.sh" ]] && echo 1 || echo 0)" \
   "image layout (T9): the staged proc-isolation-probe.sh has the executable bit set by the Dockerfile's chmod pass"
-probe_line_endings="$(grep -c $'\r' "${IMAGE_LIB}/proc-isolation-probe.sh" || true)"
-assert_eq "0" "$probe_line_endings" \
-  "image layout (T9): the staged proc-isolation-probe.sh has CRLF line endings normalised away by the Dockerfile's sed pass"
+if is_windows_git_bash; then
+  # Git Bash's grep treats a lone-CR pattern as empty and matches every line.
+  skip_case "grep CR-pattern quirk" "image layout (T9): the staged proc-isolation-probe.sh has CRLF line endings normalised away by the Dockerfile's sed pass"
+else
+  probe_line_endings="$(grep -c $'\r' "${IMAGE_LIB}/proc-isolation-probe.sh" || true)"
+  assert_eq "0" "$probe_line_endings" \
+    "image layout (T9): the staged proc-isolation-probe.sh has CRLF line endings normalised away by the Dockerfile's sed pass"
+fi
 
 # ---------------------------------------------------------------------------
 # F1 (security-review-112-113.md, CRITICAL, REJECTED #112): squad-agent (and

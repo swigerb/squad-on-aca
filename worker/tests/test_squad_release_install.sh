@@ -152,16 +152,26 @@ ROOT="${WORK}/good"
 assert_eq "0" "$rc" "a bundle whose SHA-256 matches SQUAD_SHA256 installs (RUN exits 0) -- $(tail -n 3 "${ROOT}/out.log" 2>/dev/null | tr '\n' ' ')"
 assert_eq "yes" "$([[ -f "${ROOT}/opt/squad-${SQUAD_VERSION_PIN}/BUNDLE-INFO.json" ]] && echo yes || echo no)" \
   "the bundle is extracted into /opt/squad-<version>"
-assert_eq "${ROOT}/opt/squad-${SQUAD_VERSION_PIN}" "$(readlink "${ROOT}/opt/squad")" \
-  "/opt/squad points at the versioned install"
-assert_eq "yes" "$([[ -L "${ROOT}/usr/local/bin/squad" ]] && echo yes || echo no)" \
-  "squad is linked onto PATH at /usr/local/bin/squad"
+if is_windows_git_bash; then
+  # `ln -s` silently copies on Git Bash, so readlink and `-L` find no symlink.
+  skip_case "no real symlinks" "/opt/squad points at the versioned install"
+  skip_case "no real symlinks" "squad is linked onto PATH at /usr/local/bin/squad"
+else
+  assert_eq "${ROOT}/opt/squad-${SQUAD_VERSION_PIN}" "$(readlink "${ROOT}/opt/squad")" \
+    "/opt/squad points at the versioned install"
+  assert_eq "yes" "$([[ -L "${ROOT}/usr/local/bin/squad" ]] && echo yes || echo no)" \
+    "squad is linked onto PATH at /usr/local/bin/squad"
+fi
 assert_eq "$SQUAD_VERSION_PIN" "$("${ROOT}/usr/local/bin/squad" --version)" \
   "squad on PATH reports SQUAD_VERSION"
 assert_eq "no" "$([[ -e "${ROOT}/tmp/squad-linux-x64.tar.gz" ]] && echo yes || echo no)" \
   "the downloaded archive is removed after a successful install"
-writable="$(find "${ROOT}/opt/squad-${SQUAD_VERSION_PIN}" -perm /222 2>/dev/null | head -n 1)"
-assert_eq "" "$writable" "every write bit is stripped from the installed tree (chmod -R a-w)"
+if is_windows_git_bash; then
+  skip_case "no POSIX file modes" "every write bit is stripped from the installed tree (chmod -R a-w)"
+else
+  writable="$(find "${ROOT}/opt/squad-${SQUAD_VERSION_PIN}" -perm /222 2>/dev/null | head -n 1)"
+  assert_eq "" "$writable" "every write bit is stripped from the installed tree (chmod -R a-w)"
+fi
 assert_contains "$(cat "${ROOT}/chown.log" 2>/dev/null)" "-R root:root ${ROOT}/opt/squad-${SQUAD_VERSION_PIN}" \
   "the installed tree is chowned root:root"
 

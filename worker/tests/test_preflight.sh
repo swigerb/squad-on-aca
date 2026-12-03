@@ -14,6 +14,15 @@ source "${TEST_DIR}/lib/assert.sh"
 source "${TEST_DIR}/lib/deps.sh"
 require_deps node
 
+# Whole-suite skip, not per-case: the script under test refuses to run without
+# a private 0700 work directory, which NTFS cannot provide, so it exits 78
+# before reaching nearly every verdict. Only the no-manifest and
+# SKIP_CAPABILITY_PREFLIGHT early exits are lost; the rest "pass" only because
+# 78 is also their expected exit code, which proves nothing.
+if is_windows_git_bash; then
+  skip_suite "no POSIX file modes" "squad-capability-preflight.sh cannot create its 0700 workdir"
+fi
+
 echo "== squad-capability-preflight.sh =="
 rm -rf "$TEST_TMP_ROOT"
 mkdir -p "$TEST_TMP_ROOT"

@@ -107,6 +107,7 @@ run_runner "$dir"
 assert_eq "0" "$RUNNER_RC" "all passing: runner exits 0"
 assert_contains "$RUNNER_OUT" "$PASS_BANNER" "all passing: prints the success banner"
 assert_contains "$RUNNER_OUT" "Suites: 2 passed, 0 failed, 0 skipped." "all passing: counts both suites"
+assert_contains "$RUNNER_OUT" "Case skips (Windows Git Bash only): 0" "all passing: reports 0 case skips, since no suite skipped anything"
 assert_contains "$RUNNER_OUT" "### Running test_ok_a.sh" "all passing: announces each suite"
 rm -rf "$dir"
 
@@ -176,6 +177,8 @@ rm -rf "$dir"
 #     with the override explicitly unset.
 dir="$(make_fixture_dir)"
 cp "$RUNNER" "${dir}/run-tests.sh"
+mkdir -p "${dir}/lib"
+cp "${TEST_DIR}/lib/platform.sh" "${dir}/lib/platform.sh"
 make_suite "$dir" "test_ok.sh" 0
 make_suite "$dir" "test_zbroken.sh" 1
 out="$(env -u SQUAD_ACA_TEST_DIR bash "${dir}/run-tests.sh" 2>&1)"
@@ -398,6 +401,205 @@ assert_eq "0" "$(suite_sources_assert "${TEST_DIR}/test_run_tests.sh" && echo 0 
 assert_ne "0" "$checked" "footer check: found assert.sh suites to check (${checked})"
 assert_eq "" "${no_footer[*]:-}" \
   "every suite that sources lib/assert.sh exits non-zero on a failed assertion (no failure exit: ${no_footer[*]:-none})"
+
+# --- Windows Git Bash skips (issue #170) ------------------------------------
+# `uname` is stubbed through PATH, so these run the same on Linux, WSL and Git
+# Bash: the guard is proven by what it does for each kernel name, not by
+# whichever host happens to run the suite.
+
+# make_uname_stub <kernel> -> prints a directory whose `uname` reports <kernel>.
+make_uname_stub() {
+  local stub="${TEST_TMP_ROOT}/uname-stub-$$-${RANDOM}"
+  mkdir -p "$stub"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$1" > "${stub}/uname"
+  chmod +x "${stub}/uname"
+  printf '%s\n' "$stub"
+}
+
+# as_kernel <kernel> <bash-snippet> -> runs the snippet with lib/assert.sh
+# sourced and `uname` reporting <kernel>.
+as_kernel() {
+  local stub
+  stub="$(make_uname_stub "$1")"
+  PATH="${stub}:${PATH}" bash -c "source '${TEST_DIR}/lib/assert.sh'; $2" 2>&1
+}
+
+for kernel in Linux Darwin FreeBSD; do
+  assert_eq "no" "$(as_kernel "$kernel" 'is_windows_git_bash && echo yes || echo no')" \
+    "is_windows_git_bash: '${kernel}' is NOT Windows Git Bash, so no skip can fire there"
+done
+for kernel in MINGW64_NT-10.0-26300 MINGW32_NT-6.3 MSYS_NT-10.0-19045 CYGWIN_NT-10.0; do
+  assert_eq "yes" "$(as_kernel "$kernel" 'is_windows_git_bash && echo yes || echo no')" \
+    "is_windows_git_bash: '${kernel}' is Windows Git Bash / MSYS / Cygwin"
+done
+assert_eq "no" "$(as_kernel "" 'is_windows_git_bash && echo yes || echo no')" \
+  "is_windows_git_bash: an empty uname is not Windows -- an unknown host runs the original assertions"
+assert_eq "no" "$(MINGW=1 MSYSTEM=MINGW64 OSTYPE=msys as_kernel Linux 'is_windows_git_bash && echo yes || echo no')" \
+  "is_windows_git_bash: MSYSTEM/OSTYPE in the environment do not turn a skip on; only uname does"
+
+out="$(as_kernel Linux 'if is_windows_git_bash; then skip_case "no real symlinks" "the symlink case"; else assert_eq a a "the original assertion ran"; fi; echo "run=${TESTS_RUN} skipped=${TESTS_SKIPPED}"')"
+assert_contains "$out" "ok - the original assertion ran" "Linux: a guarded case runs its original assertion"
+assert_not_contains "$out" "SKIP" "Linux: a guarded case prints no SKIP line"
+assert_contains "$out" "run=1 skipped=0" "Linux: nothing is counted as skipped"
+
+out="$(as_kernel Linux 'skip_case "no real symlinks" "the symlink case"; echo "failed=${TESTS_FAILED} skipped=${TESTS_SKIPPED}"')"
+assert_contains "$out" "FAIL: skip_case (no real symlinks) was reached on a host that is not Windows Git Bash" "Linux: an UNGUARDED skip_case fails loudly instead of hiding the case"
+assert_contains "$out" "failed=1 skipped=0" "Linux: an unguarded skip_case counts as a failure, never a skip"
+
+out="$(as_kernel MINGW64_NT-10.0-26300 'if is_windows_git_bash; then skip_case "no real symlinks" "the symlink case"; else assert_eq a a "the original assertion ran"; fi; echo "run=${TESTS_RUN} skipped=${TESTS_SKIPPED} failed=${TESTS_FAILED}"')"
+assert_contains "$out" "SKIP (no real symlinks, Windows Git Bash): the symlink case" "Git Bash: the skip line names the reason and the platform"
+assert_not_contains "$out" "the original assertion ran" "Git Bash: the guarded original assertion does not run"
+assert_contains "$out" "run=0 skipped=1 failed=0" "Git Bash: the skip is counted as a skip, not as an assertion or a failure"
+
+out="$(as_kernel MINGW64_NT-10.0-26300 'assert_eq a a "x"; skip_case "no POSIX file modes" "mode case"; test_summary')"
+assert_contains "$out" "1 assertions run, 0 failed." "test_summary: the assertion line keeps its exact wording when cases were skipped"
+assert_contains "$out" "1 cases skipped (environment-dependent, Windows Git Bash only)." "test_summary: reports how many cases were skipped"
+out="$(as_kernel Linux 'assert_eq a a "x"; test_summary')"
+assert_not_contains "$out" "skipped" "test_summary: a Linux run reports no skips at all"
+
+# make_guarded_suite <dir> <name> [extra-statement] -> a suite with one guarded case.
+make_guarded_suite() {
+  local dir="$1" name="$2" extra="${3:-}"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'source "%s"\n' "${TEST_DIR}/lib/assert.sh"
+    printf 'if is_windows_git_bash; then\n'
+    printf '  skip_case "no real symlinks" "the symlink case"\n'
+    printf 'else\n'
+    printf '  assert_eq "linux" "linux" "the guarded case ran its original assertion"\n'
+    printf 'fi\n'
+    printf 'assert_eq "same" "same" "an unguarded assertion"\n'
+    if [[ -n "$extra" ]]; then printf '%s\n' "$extra"; fi
+    printf 'test_summary\n'
+  } > "${dir}/${name}"
+  chmod +x "${dir}/${name}"
+}
+
+# run_runner_as <kernel> <fixture-dir> -> sets RUNNER_OUT and RUNNER_RC.
+run_runner_as() {
+  local stub
+  stub="$(make_uname_stub "$1")"
+  RUNNER_OUT="$(PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$2" bash "$RUNNER" 2>&1)"
+  RUNNER_RC=$?
+}
+
+dir="$(make_fixture_dir)"
+make_guarded_suite "$dir" "test_guarded.sh"
+run_runner_as MINGW64_NT-10.0-26300 "$dir"
+assert_eq "0" "$RUNNER_RC" "runner on Git Bash: a skipped case does not fail the run"
+assert_contains "$RUNNER_OUT" "SKIP (no real symlinks, Windows Git Bash): the symlink case" "runner on Git Bash: the SKIP line reaches the output"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "runner on Git Bash: the suite summary line keeps its exact format"
+assert_contains "$RUNNER_OUT" "Case skips (Windows Git Bash only): 1" "runner on Git Bash: the skipped case is counted"
+run_runner_as Linux "$dir"
+assert_eq "0" "$RUNNER_RC" "runner on Linux: the same suite passes"
+assert_contains "$RUNNER_OUT" "the guarded case ran its original assertion" "runner on Linux: the guarded case ran"
+assert_not_contains "$RUNNER_OUT" "SKIP (" "runner on Linux: no SKIP line is printed"
+assert_contains "$RUNNER_OUT" "Case skips (Windows Git Bash only): 0" "runner on Linux: reports 0 case skips explicitly"
+rm -rf "$dir"
+
+dir="$(make_fixture_dir)"
+make_guarded_suite "$dir" "test_guarded_fails.sh" 'assert_eq "expected" "actual" "a real failure beside the skip"'
+run_runner_as MINGW64_NT-10.0-26300 "$dir"
+assert_eq "1" "$RUNNER_RC" "runner on Git Bash: a skip never masks a real failure (exit status)"
+assert_contains "$RUNNER_OUT" "Suites: 0 passed, 1 failed, 0 skipped." "runner on Git Bash: a skip never masks a real failure (count)"
+assert_contains "$RUNNER_OUT" "Case skips (Windows Git Bash only): 1" "runner on Git Bash: the skip is still reported beside the failure"
+rm -rf "$dir"
+
+# Whole-suite skip: exit 77 on Git Bash (a skipped suite), a loud failure anywhere else.
+dir="$(make_fixture_dir)"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'source "%s"\n' "${TEST_DIR}/lib/platform.sh"
+  printf 'if is_windows_git_bash; then skip_suite "no POSIX file modes" "needs a 0700 work directory"; fi\n'
+  printf 'echo "the suite body ran"\n'
+  printf 'exit 0\n'
+} > "${dir}/test_posix_only.sh"
+run_runner_as MINGW64_NT-10.0-26300 "$dir"
+assert_contains "$RUNNER_OUT" "SKIP (no POSIX file modes, Windows Git Bash): test_posix_only.sh — needs a 0700 work directory" "skip_suite on Git Bash: prints the SKIP line naming the suite"
+assert_not_contains "$RUNNER_OUT" "the suite body ran" "skip_suite on Git Bash: the body does not run"
+assert_contains "$RUNNER_OUT" "Suites: 0 passed, 0 failed, 1 skipped." "skip_suite on Git Bash: counted as a skipped suite, not a pass"
+assert_contains "$RUNNER_OUT" "Case skips (Windows Git Bash only): 0" "skip_suite on Git Bash: the suite skip is not double-counted as a case skip"
+run_runner_as Linux "$dir"
+assert_contains "$RUNNER_OUT" "the suite body ran" "skip_suite on Linux: the suite body runs"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "skip_suite on Linux: counted as a pass"
+rm -rf "$dir"
+
+dir="$(make_fixture_dir)"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'source "%s"\n' "${TEST_DIR}/lib/platform.sh"
+  printf 'skip_suite "no POSIX file modes" "unguarded call"\n'
+} > "${dir}/test_unguarded.sh"
+run_runner_as Linux "$dir"
+assert_eq "1" "$RUNNER_RC" "skip_suite on Linux: an UNGUARDED call fails the run instead of hiding the suite"
+assert_contains "$RUNNER_OUT" "FAIL: skip_suite (no POSIX file modes) was reached on a host that is not Windows Git Bash" "skip_suite on Linux: says why it refused to skip"
+rm -rf "$dir"
+
+# --- Per-suite timeout default (issue #170) ---------------------------------
+# Windows Git Bash runs the same suites several times slower than Linux (the
+# full-suite run killed test_model_pin.sh at 120s although it passes in 131s),
+# so with no override it defaults to 300s; Linux/CI keep 120s; an explicit
+# SQUAD_ACA_TEST_SUITE_TIMEOUT wins on every host. The runner prints the
+# effective value in its summary, which is read from the variable the watchdog
+# loop itself compares against, so these run the real runner end to end.
+
+# run_runner_timeout_as <kernel> <fixture-dir> [timeout] -> sets RUNNER_OUT and RUNNER_RC.
+# Without <timeout> SQUAD_ACA_TEST_SUITE_TIMEOUT is UNSET, even if the caller's
+# environment has it; with it (including an empty string) the variable is set.
+run_runner_timeout_as() {
+  local stub
+  stub="$(make_uname_stub "$1")"
+  if [[ $# -ge 3 ]]; then
+    RUNNER_OUT="$(PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$2" SQUAD_ACA_TEST_SUITE_TIMEOUT="$3" bash "$RUNNER" 2>&1)"
+  else
+    RUNNER_OUT="$(unset SQUAD_ACA_TEST_SUITE_TIMEOUT; PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$2" bash "$RUNNER" 2>&1)"
+  fi
+  RUNNER_RC=$?
+}
+
+dir="$(make_fixture_dir)"
+make_suite "$dir" "test_ok.sh" 0
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir"
+assert_eq "0" "$RUNNER_RC" "timeout on Git Bash, variable unset: the run passes"
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 300s (Windows Git Bash default)" "timeout on Git Bash, variable unset: defaults to 300s and says why"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "timeout on Git Bash: the Suites: line keeps its exact format"
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir" ""
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 300s (Windows Git Bash default)" "timeout on Git Bash, variable set but empty: treated as unset, defaults to 300s"
+run_runner_timeout_as Linux "$dir"
+assert_eq "0" "$RUNNER_RC" "timeout on Linux, variable unset: the run passes"
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 120s (default)" "timeout on Linux, variable unset: stays at 120s"
+assert_not_contains "$RUNNER_OUT" "300s" "timeout on Linux, variable unset: the Windows default does not leak in"
+assert_contains "$RUNNER_OUT" "Suites: 1 passed, 0 failed, 0 skipped." "timeout on Linux: the Suites: line keeps its exact format"
+run_runner_timeout_as Linux "$dir" ""
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 120s (default)" "timeout on Linux, variable set but empty: treated as unset, stays at 120s"
+run_runner_timeout_as MINGW64_NT-10.0-26300 "$dir" 45
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 45s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Git Bash, explicit 45: the explicit value wins over the Windows default"
+run_runner_timeout_as Linux "$dir" 600
+assert_contains "$RUNNER_OUT" "Per-suite timeout: 600s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Linux, explicit 600: the explicit value wins over the 120s default"
+rm -rf "$dir"
+
+# The explicit value is also what the watchdog enforces on Git Bash, not just
+# what is printed: a hang is killed at 1s rather than waiting out the 300s default.
+dir="$(make_fixture_dir)"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'sleep 9999\n'
+} > "${dir}/test_hangs.sh"
+chmod +x "${dir}/test_hangs.sh"
+stub="$(make_uname_stub MINGW64_NT-10.0-26300)"
+hang_start=$(date +%s)
+out="$(PATH="${stub}:${PATH}" SQUAD_ACA_TEST_DIR="$dir" SQUAD_ACA_TEST_SUITE_TIMEOUT=1 SQUAD_ACA_TEST_SUITE_KILL_GRACE=1 bash "$RUNNER" 2>&1)"
+hang_duration=$(( $(date +%s) - hang_start ))
+assert_contains "$out" "FAIL: test_hangs.sh did not finish within 1s and was killed" "timeout on Git Bash, explicit 1: the watchdog enforces the explicit value, not the 300s default"
+assert_contains "$out" "Per-suite timeout: 1s (SQUAD_ACA_TEST_SUITE_TIMEOUT)" "timeout on Git Bash, explicit 1: the summary reports the value that was enforced"
+if (( hang_duration > 15 )); then
+  echo "FAIL: timeout on Git Bash, explicit 1: the hang took ${hang_duration}s to be killed -- the Windows default overrode the explicit value (expected <= 15s)"
+  TESTS_RUN=$((TESTS_RUN + 1)); TESTS_FAILED=$((TESTS_FAILED + 1))
+else
+  echo "ok - timeout on Git Bash, explicit 1: the hang was killed in ${hang_duration}s, far inside the 300s default"
+  TESTS_RUN=$((TESTS_RUN + 1))
+fi
+rm -rf "$dir"
 
 # 15. The synthetic fixtures must never leak into the real test directory.
 leaked="$(find "$TEST_DIR" -maxdepth 1 -name 'test_ok*.sh' -o -maxdepth 1 -name 'test_boom.sh' | wc -l | tr -d ' ')"
