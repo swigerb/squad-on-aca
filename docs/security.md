@@ -159,7 +159,8 @@ Trivy 0.77.0, HIGH and CRITICAL only:
 | Worker image | Findings | CRITICAL | With a fixed version |
 |---|---|---|---|
 | Before #189 (`sha256:4a14c3ca…`) | 151 | 4 | 27 |
-| With #189 | 130 | 1 | 19 |
+| With #189, deployed (`sha256:42b00e28…`) | 130 | 1 | 19 |
+| `squad-worker-python` on that worker (`sha256:319cb75b…`) | 137 | 2 | 19 |
 
 Fixed by the overlays: `cross-spawn` 7.0.6 → 7.1.2 (CRITICAL, Windows-only), npm's `tar` 7.5.22 → 7.5.24, `cryptography` 48.0.1 → 50.0.2, `urllib3` 2.7.0 → 2.8.0, `semver` 3.0.4 → 3.1.3 and `oauthlib` 3.2.2 → 4.0.1. Removed with the unused tooling: the `openssh-client` and `libsqlite3-0` CRITICALs and the HIGH findings of the purged packages.
 
@@ -168,6 +169,8 @@ What remains cannot be fixed in this image; track it upstream rather than patchi
 - **Debian packages with no fixed version yet**, including the one CRITICAL (`zlib1g`, CVE-2023-45853) and findings in krb5, curl, expat, git, util-linux, perl and ncurses.
 - **18 findings in npm's bundled `tar`**, fixed only in `tar` 8. Every npm release up to 12.2.3 requires `tar` ^7, so the overlay stops at 7.5.24, the newest 7.x.
 - **`setuptools` 70.3.0 (CVE-2025-47273).** It is not an installed package: it is the version pip 26.3 records for the `pkg_resources` module it vendors inside the Azure CLI (`pip/_vendor/vendor.txt`), and pip upstream still pins it. The CVE is in setuptools' `package_index` module, which pip does not vendor.
+
+The `sandbox-python-3-12` image (`worker/images/python/Dockerfile`) carries the same 19 fixable findings as the worker it extends. Its seven extra findings are Debian packages with no fixed version: `libsqlite3-0` (including the CRITICAL CVE-2025-7458) and `libncursesw6`. It installs them again because CPython's `sqlite3`, `readline` and `curses` modules link against them, and its build-time smoke test imports `sqlite3` and `readline`.
 
 ## Squad install supply chain (issue #148)
 

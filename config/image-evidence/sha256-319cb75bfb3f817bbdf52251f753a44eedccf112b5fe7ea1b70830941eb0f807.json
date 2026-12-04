@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "image": {
     "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker-python",
-    "digest": "sha256:0cca16787491b0dfd6350c3cc3ff4d91350c6eb4bd85e305230e3832475d4780"
+    "digest": "sha256:319cb75bfb3f817bbdf52251f753a44eedccf112b5fe7ea1b70830941eb0f807"
   },
-  "verifiedAt": "2026-12-03T15:48:48Z",
+  "verifiedAt": "2026-12-04T00:27:12Z",
   "method": "aca sandbox exec: 'command -v <tool>' inside a sandbox created from this digest (scripts/verify-image-tools.ps1)",
   "tools": {
     "present": [

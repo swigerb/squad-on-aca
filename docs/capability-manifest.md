@@ -234,7 +234,7 @@ Evidence file shape:
   "schemaVersion": 1,
   "image": {
     "reference": "acrsquadacazpoq5nml.azurecr.io/squad-worker-python",
-    "digest": "sha256:0cca1678..."
+    "digest": "sha256:319cb75b..."
   },
   "verifiedAt": "2025-06-05T00:00:00Z",
   "method": "aca-sandbox-exec: command -v <tool> inside a sandbox booted from the pinned digest",
