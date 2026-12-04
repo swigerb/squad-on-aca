@@ -154,23 +154,70 @@ The worker build runs `apt-get upgrade`, so a rebuild picks up Debian fixes that
 
 The image also leaves out tooling the worker never uses. `openssh-client` is not installed, because every clone is HTTPS. `gnupg` is purged once the gh keyring and the Azure CLI are installed, together with everything only it pulled in (`dirmngr`, `gpg-agent`, `libsqlite3-0`, `libreadline8`, ...). apt keeps `gpgv` for its signature checks. The Azure CLI's Python has no `_sqlite3` or `readline` module either before or after the purge, so the CLI loses nothing.
 
-Trivy 0.77.0, HIGH and CRITICAL only:
+Trivy 0.77.0, HIGH and CRITICAL only. The counts move with Trivy's vulnerability database, so the same digest scores differently on different days:
 
-| Worker image | Findings | CRITICAL | With a fixed version |
-|---|---|---|---|
-| Before #189 (`sha256:4a14c3ca…`) | 151 | 4 | 27 |
-| With #189, deployed (`sha256:42b00e28…`) | 130 | 1 | 19 |
-| `squad-worker-python` on that worker (`sha256:319cb75b…`) | 137 | 2 | 19 |
+| Image | Scanned | Findings | CRITICAL | With a fixed version |
+|---|---|---|---|---|
+| Worker before #189 (`sha256:4a14c3ca…`) | at deploy | 151 | 4 | 27 |
+| Worker with #189, deployed (`sha256:42b00e28…`) | at deploy | 130 | 1 | 19 |
+| `squad-worker-python` on that worker (`sha256:319cb75b…`) | at deploy | 137 | 2 | 19 |
+| Worker, same digest | 2026-12-04 | 122 | 1 | 19 |
+| Worker, same digest, with the [VEX file](vex/squad-images.openvex.json) | 2026-12-04 | 117 | 0 | 18 |
+| `squad-worker-python`, same digest | 2026-12-04 | 129 | 2 | 19 |
+| `squad-worker-python`, same digest, with the VEX file | 2026-12-04 | 123 | 1 | 18 |
 
 Fixed by the overlays: `cross-spawn` 7.0.6 → 7.1.2 (CRITICAL, Windows-only), npm's `tar` 7.5.22 → 7.5.24, `cryptography` 48.0.1 → 50.0.2, `urllib3` 2.7.0 → 2.8.0, `semver` 3.0.4 → 3.1.3 and `oauthlib` 3.2.2 → 4.0.1. Removed with the unused tooling: the `openssh-client` and `libsqlite3-0` CRITICALs and the HIGH findings of the purged packages.
 
-What remains cannot be fixed in this image; track it upstream rather than patching by hand:
+### What remains, and what we do about each item
 
-- **Debian packages with no fixed version yet**, including the one CRITICAL (`zlib1g`, CVE-2023-45853) and findings in krb5, curl, expat, git, util-linux, perl and ncurses.
-- **18 findings in npm's bundled `tar`**, fixed only in `tar` 8. Every npm release up to 12.2.3 requires `tar` ^7, so the overlay stops at 7.5.24, the newest 7.x.
-- **`setuptools` 70.3.0 (CVE-2025-47273).** It is not an installed package: it is the version pip 26.3 records for the `pkg_resources` module it vendors inside the Azure CLI (`pip/_vendor/vendor.txt`), and pip upstream still pins it. The CVE is in setuptools' `package_index` module, which pip does not vendor.
+Nothing that remains can be fixed by raising a package in this image. The worker's 122 findings on 2026-12-04, every one accounted for:
 
-The `sandbox-python-3-12` image (`worker/images/python/Dockerfile`) carries the same 19 fixable findings as the worker it extends. Its seven extra findings are Debian packages with no fixed version: `libsqlite3-0` (including the CRITICAL CVE-2025-7458) and `libncursesw6`. It installs them again because CPython's `sqlite3`, `readline` and `curses` modules link against them, and its build-time smoke test imports `sqlite3` and `readline`.
+| Source | Findings | Fixed version |
+|---|---|---|
+| Debian bookworm packages: krb5 (56, 14 in each of four libraries), curl and libcurl (15), util-linux (8), git (6), expat (5), perl (4), ncurses (3), systemd (2), gzip, acl, OpenLDAP and zlib (1 each) | 103 | None released for bookworm: Debian lists each as `affected` or `fix_deferred` (zlib: `will_not_fix`) |
+| npm's bundled `tar` 7.5.24 | 18 | `tar` 8 only |
+| `setuptools` 70.3.0, as recorded by pip in the Azure CLI | 1 | 78.1.1 |
+
+The `sandbox-python-3-12` image (`worker/images/python/Dockerfile`) has the same 122 plus seven more Debian findings with no fixed version: `libsqlite3-0` (six, including the CRITICAL CVE-2025-7458) and `libncursesw6` (one). It installs them again because CPython's `sqlite3`, `readline` and `curses` modules link against them, and its build-time smoke test imports `sqlite3` and `readline`.
+
+Per item, with the evidence and the point at which to look again:
+
+| Item | Evidence | Disposition | Look again when |
+|---|---|---|---|
+| `zlib1g` 1:1.2.13.dfsg-1+deb12u1, CVE-2023-45853 (CRITICAL) | The overflow is in MiniZip (`contrib/minizip`). Debian ships MiniZip as the separate `libminizip1` package, which neither image installs; there are no MiniZip files in either image. Debian's tracker marks bookworm `<ignored>` ("contrib/minizip not built and src:zlib not producing binary packages"); trixie has the fix. | Not affected: VEX `vulnerable_code_not_present` | zlib1g changes version, or the base moves to trixie |
+| `libtinfo6`, `ncurses-base`, `libncursesw6` 6.4-4, CVE-2025-69720 (HIGH) | The flaw is in the `infocmp` program (`progs/infocmp.c`), which only `ncurses-bin` ships. These are the shared libraries and the terminfo data. | Not affected: VEX `vulnerable_code_not_present` | ncurses changes version |
+| `ncurses-bin` 6.4-4, CVE-2025-69720 (HIGH) | Essential: apt warns "The following essential packages will be removed." The worker never runs `infocmp`, and an agent that could run it on crafted input already has command execution as that user. Debian: `<no-dsa>` for bookworm and trixie; fixed in sid (6.6+20251231-1). | Not affected: VEX `vulnerable_code_not_in_execute_path` | ncurses changes version |
+| `setuptools` 70.3.0, CVE-2025-47273 (HIGH) | Not installed. 70.3.0 is the version pip 26.3 records in `pip/_vendor/vendor.txt` for the `pkg_resources` module it vendors. The path traversal is in `setuptools.package_index`, which pip does not vendor (none under pip in either image). pip closed [pypa/pip#14318](https://github.com/pypa/pip/issues/14318) and [pypa/pip#14224](https://github.com/pypa/pip/issues/14224) without changing the pin; dropping the `pkg_resources` backend is [pypa/pip#13317](https://github.com/pypa/pip/issues/13317). | Not affected: VEX `vulnerable_code_not_present` | pip drops `pkg_resources` or raises the pin |
+| npm's `tar` 7.5.24, 18 findings (HIGH) | Fixed only in `tar` 8; [isaacs/node-tar#482](https://github.com/isaacs/node-tar/issues/482) closed without a 7.x backport. npm 11 and 12 require `tar` ^7. The code is reachable (npm extracts packages at runtime), so VEX does not apply. Measured alternatives are below. | Track upstream (#193): [npm/cli#10404](https://github.com/npm/cli/issues/10404), [npm/pacote#549](https://github.com/npm/pacote/pull/549), [nodejs/node-gyp#3396](https://github.com/nodejs/node-gyp/pull/3396) | npm releases a version on `tar` 8 |
+| `libsqlite3-0` 3.40.1-2+deb12u2, python image only, CVE-2025-7458 (CRITICAL) and five HIGH | CPython's `sqlite3` module needs it, and an agent can run SQL through it, so the code is present and reachable. CVE-2025-7458 requires running arbitrary SQL statements. Debian: `<no-dsa>` (minor issue) for bookworm; fixed in trixie (3.46.1-7+deb13u2). | Accepted risk, no VEX | A bookworm point release fixes it, or the base moves to trixie (#194) |
+| The other 99 Debian findings | Debian has not released a bookworm fix. The worker build runs `apt-get upgrade`, so a rebuild picks up each fix once Debian ships it. Bookworm is in Debian LTS until 2028-06-30. | Accepted; rebuild on Debian point releases | Debian ships a fix, or the base changes (#194) |
+
+### Applying the VEX file
+
+[`docs/vex/squad-images.openvex.json`](vex/squad-images.openvex.json) records the four "not affected" statements above in OpenVEX. Copy it into the ACR Task directory and add `--vex /workspace/squad-images.openvex.json` to the Trivy step. Things to know:
+
+- Its products are `pkg:oci/squad-worker` and `pkg:oci/squad-worker-python`. Trivy matches them only against an image scanned by registry digest. A locally built tag, such as CI's `squad-worker:ci`, has no registry digest, so the file filters nothing there.
+- Each statement names the exact package version. When Debian or pip ships a new version, the finding returns until someone checks that the reasoning still holds and adds the new version.
+- Verified on 2026-12-04 with Trivy 0.77.0: the worker went from 122 findings to 117 (CRITICAL 1 → 0), and the python image from 129 to 123 (CRITICAL 2 → 1, the sqlite CVE). A copy of the file with a different `zlib1g` version left the zlib CRITICAL in place, and scanning an unrelated image (`python:3.12-slim-bookworm`) with the file changed nothing.
+
+### Alternatives evaluated
+
+Everything below was built and scanned in ACR Tasks on 2026-12-04 (Trivy 0.77.0, HIGH and CRITICAL unless noted), so nothing ran against public registries from a workstation. The base-image rows rebuild only the worker's tools layer on each base: `apt-get upgrade`, curl, git, gh, the Azure CLI, then the gnupg and openssh purge. They leave out the Squad and Copilot bundles and the overlays, so they compare bases, not finished workers. The bookworm control's 103 OS findings match the deployed worker's.
+
+| Alternative | What we measured | Verdict |
+|---|---|---|
+| Rebuild the Debian packages from source | Trivy reports a Debian CVE that has no fixed version against every version of that package, so a rebuilt `zlib1g` or `ncurses-bin` still matches. A renamed package would only hide the finding from the scanner. For zlib and ncurses the vulnerable code is already absent or unused, which VEX records. | No |
+| Build SQLite from upstream for the python image | Not built. CVE-2025-7458 affects SQLite 3.39.2 through 3.41.1, so a current upstream build would fix it. But the scanner cannot see an unpackaged library, and we would own SQLite's security releases ourselves. trixie ships a fixed Debian build that the scanner keeps tracking. | No; prefer the base change in #194 |
+| Remove the affected package | `ncurses-bin` is Essential: apt warns "The following essential packages will be removed." Removing pip from `/opt/az` breaks `az extension add resource-graph`, which fails with `ERROR: An error occurred. Pip failed with status code 1.`. CPython links `libsqlite3-0` and `libncursesw6`, and the python image's smoke test imports `sqlite3` and `readline`. `entrypoint.sh` runs `npm ci`, so npm must stay. | No; VEX where the code is absent |
+| Raise npm's `tar` within 7.x | Done in #189: 7.5.22 → 7.5.24 (19 findings → 18). 7.5.24 is the last 7.x release. | Shipped |
+| Swap `tar` 8 into npm 11.21.3 | `npm pack` fails with `npm error tar.c(...).on is not a function` (`pacote/lib/dir.js:82`). `npm install semver@7.6.3` exits 1 and installs nothing. Trivy reports 0 tar findings for this broken tree. | No |
+| Build npm from the open upstream branches | npm/cli `deps/tar-8` with npm/pacote#549 and nodejs/node-gyp#3396 gives npm 12.2.3 bundling only tar 8.1.2. install, ci, pack, diff and global install all work. npm's tar, pack and diff tests pass 224/224, libnpmdiff passes 61/61, and node-gyp compiles and loads a native addon. 0 tar findings. Evidence posted on [npm/cli#10404](https://github.com/npm/cli/issues/10404#issuecomment-7418285087). | Works, but unreleased and unreviewed upstream; wait for a release (#193) |
+| Base: Debian trixie (`node:24-trixie-slim`) | 92 findings, 0 CRITICAL; OS 66 vs 103 (all severities: 395 vs 517). The zlib CRITICAL and the 56 krb5 findings are gone. util-linux and `libsqlite3-0` findings remain. The Azure CLI installs only through the bookworm apt repo (`azure-cli 2.94.0-1~bookworm`); see Azure/azure-cli#32069. A bare `python:3.12-slim-trixie` scans 54/0 against 86/2 for bookworm. | Candidate (#194) |
+| Base: Ubuntu 24.04 | 26 findings, 0 CRITICAL, and no OS findings at HIGH or CRITICAL. That is partly because Trivy uses Ubuntu's own severity ratings; 34 OS findings remain at all severities (bookworm: 517). Node has to be copied in from the node image. | Candidate (#194) |
+| Base: Azure Linux 3.0 (`azurelinux/base/nodejs:24`, tools via `tdnf`) | 7 findings, 0 OS. npm belongs to the `nodejs-npm` RPM, so Trivy skips it: an extracted copy shows `tar` ×19 and `undici` ×4. Its npm (11.19.1) and gh (2.102.0) trail Debian's. | Candidate, with an extra npm scan step (#194) |
+| Base: Alpine, distroless, Chainguard | Squad 2.0.0 ships only a glibc bundle, and there is no Azure CLI apk. Distroless has no npm or shell. Chainguard has no Azure CLI, and its npm 12.2.3 still bundles `tar` 7.5.21. | No |
+
+Revisit the statements and this section on any of the "look again" triggers above.
 
 ## Squad install supply chain (issue #148)
 
