@@ -30,7 +30,7 @@
 
 FROM python:3.12-slim-bookworm AS cpython
 
-FROM acrsquadacazpoq5nml.azurecr.io/squad-worker@sha256:4a14c3ca9098aa3274c2eb43f2bfe6c17eef20cff2b95901275afab1d0294c04
+FROM acrsquadacazpoq5nml.azurecr.io/squad-worker@sha256:42b00e288f7707cce0eed90504bb6407cff388790b9a58659781bd5ec24c33d8
 
 USER root
 
