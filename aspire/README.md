@@ -127,9 +127,11 @@ Full rationale, the pinned version, the polling schedule and the MEAI001 finding
 The AppHost is a plain `Microsoft.NET.Sdk` project (the `Aspire.AppHost.Sdk` is
 obsolete in Aspire 17, diagnostic `ASPIRE012`) and pins:
 
-- `Aspire.Hosting.AppHost` `17.0.0`
+- `Aspire.Hosting.AppHost` `17.0.1`
 - the standalone dashboard image `mcr.microsoft.com/aspire/dashboard:17.0.0`
-  (`Squad:AspireDashboardTag`), the same tag `scripts/deploy.ps1` deploys.
+  (`Squad:AspireDashboardTag`), the same tag `scripts/deploy.ps1` deploys. MCR
+  publishes no `17.0.1` dashboard image; `scripts/validate.ps1` requires only
+  that the dashboard's major version match `Aspire.Hosting.AppHost`.
 
 The Microsoft **Agent Framework** package `Microsoft.Agents.AI` is pinned at an
 exact **`1.28.0`** in `Squad.Aca.Agents.MAF` and referenced **nowhere else**. It

@@ -71,8 +71,10 @@
 .PARAMETER RunDotnet
     Strict mode for the .NET gate. `dotnet build` and `dotnet test` on the aspire
     solution ALWAYS run when a dotnet SDK is on PATH; a machine without one gets a
-    counted SKIP. Passing -RunDotnet turns that SKIP into a failure, which is what
-    CI uses so a missing SDK cannot quietly become a green run.
+    counted SKIP, as does a build whose only errors are NU1101/NU1102 (a pinned
+    package not yet on this machine's NuGet feeds). Passing -RunDotnet turns those
+    SKIPs into failures, which is what CI uses so neither can quietly become a
+    green run.
 
 .PARAMETER SkipBash
     Skip the `bash -n` worker entrypoint check (for environments without bash).
@@ -702,6 +704,32 @@ if (-not (Test-Path $aspireDir)) {
     # A machine with no SDK gets a counted, visible SKIP -- never a silent pass --
     # mirroring worker/tests/lib/deps.sh's exit-77 convention. -RunDotnet is now
     # STRICT mode: it turns a missing SDK into a failure, which is what CI uses.
+    #
+    # A build whose ONLY errors are NU1101/NU1102 (a pinned package version is
+    # not on the NuGet feeds this machine is configured for) is the same kind of
+    # environment block: typically a corporate feed proxy that has not ingested
+    # a release nuget.org already serves. Any other error, including a codeless
+    # `error :`, keeps it a build failure.
+    function Get-NuGetFeedGap([string]$BuildOutput) {
+        $codes = @([regex]::Matches($BuildOutput, '\berror\s+([A-Za-z]+\d+)?\s*:') | ForEach-Object { $_.Groups[1].Value })
+        if ($codes.Count -eq 0 -or @($codes | Where-Object { $_ -notin @('NU1101', 'NU1102') }).Count -gt 0) { return @() }
+        return @([regex]::Matches($BuildOutput, 'error NU110[12]: Unable to find package (\S+?)(?: with version \(([^)]+)\)|\.\s)') |
+            ForEach-Object { "$($_.Groups[1].Value) $($_.Groups[2].Value)".Trim() } | Sort-Object -Unique)
+    }
+    $feedGapNu1102 = "X.csproj : error NU1102: Unable to find package Aspire.Hosting.AppHost with version (>= 17.0.1) [X.sln]`nX.csproj : error NU1102:   - Found 61 version(s) in azure-default [ Nearest version: 17.0.0 ] [X.sln]"
+    $feedGapCases = @(
+        @{ Name = 'NU1102 only'; Output = $feedGapNu1102; Expect = 'Aspire.Hosting.AppHost >= 17.0.1' },
+        @{ Name = 'NU1101 only'; Output = "X.csproj : error NU1101: Unable to find package Foo.Bar. No packages exist with this id in source(s): azure-default [X.sln]"; Expect = 'Foo.Bar' },
+        @{ Name = 'NU1102 plus a compiler error'; Output = "$feedGapNu1102`nAppHost.cs(10,5): error CS1002: ; expected [X.csproj]"; Expect = '' },
+        @{ Name = 'NU1102 plus a codeless MSBuild error'; Output = "$feedGapNu1102`nMSBUILD : error : something else broke"; Expect = '' }
+    )
+    $feedGapWrong = @($feedGapCases | Where-Object { ((Get-NuGetFeedGap $_.Output) -join ', ') -ne $_.Expect } | ForEach-Object { $_.Name })
+    if ($feedGapWrong.Count -eq 0) {
+        Add-Pass "NU1101/NU1102-only restore output is classified as a NuGet feed gap; any other error keeps the build a failure"
+    } else {
+        Add-Fail "Get-NuGetFeedGap misclassified: $($feedGapWrong -join '; ')"
+    }
+
     $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
     if (-not $dotnet) {
         if ($RunDotnet) {
@@ -735,10 +763,23 @@ if (-not (Test-Path $aspireDir)) {
         Push-Location $aspireDir
         try {
             Write-Host "  Running dotnet build..."
-            & $dotnet.Source build "Squad.Aca.sln" -nologo --verbosity quiet
-            $buildExit = $LASTEXITCODE
+            $previousEap = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = "Continue"
+                $buildOut = & $dotnet.Source build "Squad.Aca.sln" -nologo --verbosity quiet 2>&1 | Out-String
+                $buildExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $previousEap
+            }
+            if ($buildOut.Trim()) { Write-Host $buildOut.TrimEnd() }
+            $feedGap = if ($buildExit -ne 0) { @(Get-NuGetFeedGap $buildOut) } else { @() }
             if ($buildExit -eq 0) { Add-Pass "dotnet build succeeded" }
-            else { Add-Fail "dotnet build failed (exit $buildExit) - see docs/validation.md for preview-package guidance" }
+            elseif ($feedGap.Count -gt 0) {
+                $why = "pinned package version(s) not on this machine's configured NuGet feeds (NU1101/NU1102): $($feedGap -join ', ')"
+                if ($RunDotnet) { Add-Fail "dotnet build failed: $why" }
+                else { Add-Skip "dotnet build/test ($why; CI restores from nuget.org with -RunDotnet; re-run once the feed carries them)" }
+            }
+            else { Add-Fail "dotnet build failed (exit $buildExit)" }
 
             if ($buildExit -eq 0) {
                 Write-Host "  Running dotnet test..."
@@ -747,7 +788,7 @@ if (-not (Test-Path $aspireDir)) {
                 & $dotnet.Source test --solution "Squad.Aca.sln" --no-build --verbosity quiet
                 if ($LASTEXITCODE -eq 0) { Add-Pass "dotnet test succeeded" }
                 else { Add-Fail "dotnet test failed (exit $LASTEXITCODE)" }
-            } else {
+            } elseif ($feedGap.Count -eq 0) {
                 Add-Skip "dotnet test (build failed, so the result would be meaningless)"
             }
 
