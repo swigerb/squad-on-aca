@@ -10,9 +10,12 @@ Use this guide before pushing and after deployment changes. Static checks run of
 # Static validation: PowerShell parse, worker bash -n, secret scan, .NET projects.
 # `dotnet build` and `dotnet test` on aspire/Squad.Aca.sln run automatically
 # whenever a dotnet SDK is on PATH; without one they report a counted SKIP.
+# So does a build whose only errors are NU1101/NU1102: a pinned package that
+# nuget.org serves but this machine's configured feed (for example a corporate
+# proxy) has not ingested yet. Re-run once the feed carries it.
 pwsh -NoProfile -File .\scripts\validate.ps1
 
-# Strict .NET gate: a missing dotnet SDK becomes a FAILURE instead of a SKIP.
+# Strict .NET gate (CI): a missing SDK or NuGet feed gap becomes a FAILURE.
 pwsh -NoProfile -File .\scripts\validate.ps1 -RunDotnet
 ```
 
@@ -336,7 +339,7 @@ Override only for known-private repos with `SQUAD_ACA_ALLOW_UNSAFE_SYNC=1`.
 
 Check `worker/Dockerfile` pins:
 
-- base image `node:24-bookworm-slim`, pinned by digest (`@sha256:f3690d9d…`, resolved from Docker Hub on 2026-12-02 and not yet rebuilt or re-verified because no Docker daemon was available);
+- base image `node:24-bookworm-slim` (Node 24 LTS), pinned by digest (`@sha256:f3690d9d…`, resolved from Docker Hub on 2026-12-02); the deployed worker `squad-worker:ecb203d` (`sha256:42b00e28…`) was built from it in ACR and smoke-tested live. Dependabot proposes newer digests; odd-numbered, non-LTS Node majors are declined;
 - Copilot CLI `1.0.119` from the SHA-256-pinned `github/copilot-cli` release binary (`copilot --no-auto-update --version`);
 - Squad `2.0.0` from the `github/squad` release bundle `squad-linux-x64.tar.gz` (SHA-256 `fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f`, verified with `sha256sum -c` at build time; `squad --version` and `/opt/squad/BUNDLE-INFO.json` report it);
 - squad-hub `squad-hub@0.7.3` (source default; see `SQUAD_HUB_SPEC` in Dockerfile). Existing deployments retain their installed version until the worker image is rebuilt and rolled out.
