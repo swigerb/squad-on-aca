@@ -6525,6 +6525,58 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     } else {
         Add-Pass "worker/Dockerfile no longer installs @github/copilot from npm (issue #169)"
     }
+
+    # Issue #189: the build-time scanner-fix overlays must stay hash-locked,
+    # verify before they extract, put the Squad bundle back root-owned and
+    # read-only AFTER they swap a package inside it, and leave nothing behind.
+    $azOverlayPath = Join-Path $repoRoot 'worker/build/az-python-overlay.txt'
+    $azOverlayPy = Join-Path $repoRoot 'worker/build/az-python-overlay.py'
+    $npmOverlayPath = Join-Path $repoRoot 'worker/build/npm-package-overlay.sh'
+    $azPins = @()
+    $azUnhashed = @()
+    if (Test-Path -LiteralPath $azOverlayPath) {
+        $azLogical = ((Get-Content -LiteralPath $azOverlayPath -Raw) -replace '\\\r?\n', ' ') -split '\r?\n' | Where-Object { $_ -match '^\s*[A-Za-z0-9]' }
+        foreach ($req in $azLogical) {
+            $azPins += ($req -split '\s+')[0]
+            if ($req -notmatch '^[A-Za-z0-9._-]+==[0-9][^\s]*\s' -or $req -notmatch '--hash=sha256:[0-9a-f]{64}\b') { $azUnhashed += ($req -split '\s+')[0] }
+        }
+    }
+    $azPyText = if (Test-Path -LiteralPath $azOverlayPy) { Get-Content -LiteralPath $azOverlayPy -Raw } else { '' }
+    if ($azPins.Count -gt 0 -and $azUnhashed.Count -eq 0 -and
+        $azPyText -match '"--require-hashes"' -and $azPyText -match '"--no-deps"' -and $azPyText -match '":all:"' -and $azPyText -match 'pip\("check"\)') {
+        Add-Pass "worker/build/az-python-overlay.txt pins $($azPins.Count) Azure CLI Python package(s) exactly, each with a sha256, and the helper installs them --require-hashes --no-deps wheels-only, then runs pip check (issue #189)"
+    } else {
+        Add-Fail "worker/build/az-python-overlay.txt must pin every package as name==version with --hash=sha256:<64 hex>, and az-python-overlay.py must install with --require-hashes --no-deps --only-binary :all: and then run 'pip check' (issue #189); unhashed or malformed: $($azUnhashed -join ', ')"
+    }
+    $npmOverlayText = if (Test-Path -LiteralPath $npmOverlayPath) { Get-Content -LiteralPath $npmOverlayPath -Raw } else { '' }
+    $npmSumIdx = $npmOverlayText.IndexOf('sha512sum -c')
+    $npmTarIdx = $npmOverlayText.IndexOf('tar -xzf')
+    $npmCalls = @([regex]::Matches($dockerfileText, 'npm-package-overlay\.sh "[^"]+" (\S+) (\S+) \\\r?\n\s+([0-9a-f]{128})\s'))
+    $npmCallsAny = @([regex]::Matches($dockerfileText, 'sh /tmp/squad-build/npm-package-overlay\.sh '))
+    if ($npmSumIdx -ge 0 -and $npmTarIdx -gt $npmSumIdx -and $npmOverlayText -match 'https://registry\.npmjs\.org/' -and
+        $npmCalls.Count -gt 0 -and $npmCalls.Count -eq $npmCallsAny.Count) {
+        Add-Pass "worker/Dockerfile overlays $($npmCalls.Count) npm package(s) ($(($npmCalls | ForEach-Object { "$($_.Groups[1].Value)@$($_.Groups[2].Value)" }) -join ', ')), each with a sha512 that npm-package-overlay.sh checks before extracting (issue #189)"
+    } else {
+        Add-Fail "every 'npm-package-overlay.sh <dir> <name> <version>' call in worker/Dockerfile must pass a 128-hex sha512, and npm-package-overlay.sh must run 'sha512sum -c' BEFORE 'tar -xzf' (issue #189)"
+    }
+    $squadOverlayIdx = $dockerfileText.IndexOf('npm-package-overlay.sh "/opt/squad-${SQUAD_VERSION}/')
+    $squadRechmodIdx = $dockerfileText.LastIndexOf('chmod -R a-w "/opt/squad-${SQUAD_VERSION}"')
+    $squadRechownIdx = $dockerfileText.LastIndexOf('chown -R root:root "/opt/squad-${SQUAD_VERSION}"')
+    if ($squadOverlayIdx -ge 0 -and $squadRechmodIdx -gt $squadOverlayIdx -and $squadRechownIdx -gt $squadOverlayIdx -and
+        $dockerfileText -match '(?m)^COPY --chown=root:root worker/build/\S+(?: worker/build/\S+)* /tmp/squad-build/\s*$' -and
+        $dockerfileText -match '&& rm -rf /tmp/squad-build \\') {
+        Add-Pass "worker/Dockerfile re-chowns and re-chmods the Squad bundle after overlaying a package inside it, and deletes the build-time helpers (issue #189)"
+    } else {
+        Add-Fail "worker/Dockerfile must COPY the worker/build helpers to /tmp/squad-build/, chown -R root:root and chmod -R a-w /opt/squad-`${SQUAD_VERSION} AFTER overlaying a package inside it, and rm -rf /tmp/squad-build (issue #189)"
+    }
+    if ($dockerfileText -match '&& apt-get purge -y --auto-remove gnupg gpg openssh-client \\' -and
+        $dockerfileText -match '&& ! command -v ssh \\' -and
+        $dockerfileText -match '&& dpkg -s [^\r\n]*\bazure-cli\b' -and
+        $dockerfileText -notmatch '(?m)^\s+&& apt-get install [^\r\n]*\bopenssh-client\b') {
+        Add-Pass "worker/Dockerfile does not install openssh-client and purges gnupg once the gh keyring and Azure CLI are in, asserting gh/az survive (issue #189)"
+    } else {
+        Add-Fail "worker/Dockerfile must not install openssh-client, must 'apt-get purge -y --auto-remove gnupg gpg openssh-client' after the keyring and Azure CLI installs, and must assert the CLIs survived (dpkg -s ... azure-cli) (issue #189)"
+    }
 }
 
 # Issue #148: the Squad 1.0 casting commit manifest hashes exact bytes, so the
