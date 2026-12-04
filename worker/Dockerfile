@@ -108,11 +108,22 @@ ARG COPILOT_SHA256=196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745
 # deliberately NOT version-pinned: no update bot tracks apt packages, and the
 # Azure CLI bundles its own Python dependencies (cryptography, urllib3, ...),
 # whose fixes arrive only in new CLI releases, so a pin would freeze known
-# vulnerabilities. Rebuilds take the current releases; scan the result as
-# docs/security.md ("Worker image vulnerability scan") describes.
+# vulnerabilities. Where a fix is released before the CLI ships it, the overlay
+# RUN further down raises that package to a hash-pinned floor (issue #189).
+# Rebuilds take the current releases; scan the result as docs/security.md
+# ("Worker image vulnerability scan") describes.
+#
+# UNUSED TOOLING IS REMOVED (issue #189). gnupg is needed only here, to dearmor
+# the gh keyring and inside the Azure CLI installer, so it is purged once both
+# are installed, together with everything only it pulled in (dirmngr,
+# gpg-agent, libsqlite3-0, libreadline8, ...); apt's own signature check uses
+# gpgv, which stays. Nothing in the worker uses ssh -- every clone is HTTPS
+# (worker/entrypoint.sh) -- so openssh-client is not installed, and the purge
+# names it too in case the base image ever ships it. Each removed package
+# carried CRITICAL or HIGH scanner findings with no Debian fix.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends ca-certificates curl git gnupg openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates curl git gnupg \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -183,6 +194,14 @@ RUN apt-get update \
     && chmod 2775 /workspace \
     && chown -R squad:squad /home/squad \
     && chown -R squad-identity:squad-identity /home/squad-identity \
+    && apt-get purge -y --auto-remove gnupg gpg openssh-client \
+    # `hash -r`: this shell ran gpg above, and `command -v` would otherwise
+    # report the remembered path of a binary that no longer exists.
+    && hash -r \
+    && ! command -v gpg \
+    && ! command -v ssh \
+    && command -v gpgv >/dev/null \
+    && dpkg -s ca-certificates curl git gh azure-cli >/dev/null \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -244,6 +263,34 @@ RUN set -eu \
     && chown -R root:root "$COPILOT_PKG_CACHE_HOME" \
     && chmod -R a-w "$COPILOT_PKG_CACHE_HOME" \
     && rm -rf /root/.copilot /root/.cache/copilot
+
+# SCANNER FIXES THE UPSTREAMS HAVE NOT SHIPPED YET (issue #189). Three trees in
+# this image are owned by someone else's release -- the Azure CLI's private
+# Python, the base image's npm, and the Squad release bundle -- and each was
+# carrying a package with a released fix for a HIGH or CRITICAL finding. The
+# helpers in worker/build/ raise exactly those packages to a pinned floor:
+#   * every download is hash-locked (pip --require-hashes; sha512 for npm
+#     tarballs, checked before extraction);
+#   * an installed version already >= the floor is left alone, so a newer
+#     upstream release turns each step into a no-op, never a downgrade;
+#   * the build fails if a package moved, if `pip check` fails, or if any
+#     dependency range on either side of a swapped npm package is unmet.
+# Pins and the CVEs they fix: worker/build/az-python-overlay.txt and the
+# arguments below (tar CVE-2026-140242; cross-spawn CVE-2026-137199). The
+# Squad bundle is put back root-owned and read-only afterwards, exactly as its
+# install RUN left it. The helpers are build-time only and are deleted here.
+COPY --chown=root:root worker/build/az-python-overlay.py worker/build/az-python-overlay.txt worker/build/npm-package-overlay.sh /tmp/squad-build/
+RUN /opt/az/bin/python3 /tmp/squad-build/az-python-overlay.py /tmp/squad-build/az-python-overlay.txt \
+    && sh /tmp/squad-build/npm-package-overlay.sh "$(npm root -g)/npm/node_modules/tar" tar 7.5.24 \
+         b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db \
+    && sh /tmp/squad-build/npm-package-overlay.sh "/opt/squad-${SQUAD_VERSION}/app/node_modules/cross-spawn" cross-spawn 7.1.2 \
+         f013cadabfac2960bcb038a74702f0ac532ada55d3041c33618101f4b882ce77ccbab3a2e053af41f96add738b186f873dd3125697be93fb3debe02d0c43a03e \
+    && chown -R root:root "/opt/squad-${SQUAD_VERSION}" \
+    && chmod -R a-w "/opt/squad-${SQUAD_VERSION}" \
+    && rm -rf /tmp/squad-build \
+    && az version --output none \
+    && npm --version >/dev/null \
+    && test "$(squad --version 2>/dev/null | tr -d '[:space:]' | sed 's/^v//')" = "${SQUAD_VERSION}"
 
 # BUILD CONTEXT IS THE REPOSITORY ROOT, not worker/. It has to be: the image
 # must carry config/sandbox-classes.json, which lives outside worker/, and a

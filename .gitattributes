@@ -13,6 +13,8 @@ worker/**/*.sh text eol=lf
 worker/squad-agent text eol=lf
 worker/Dockerfile text eol=lf
 worker/images/*/Dockerfile text eol=lf
+# Build-time helpers COPY'd into the Linux image (worker/Dockerfile).
+worker/build/* text eol=lf
 worker/tests/fixtures/*.yml text eol=lf
 worker/tests/fixtures/*.txt text eol=lf
 worker/tests/expected/*.json text eol=lf

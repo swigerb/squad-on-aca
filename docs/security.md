@@ -146,14 +146,28 @@ steps:
 
 Run `az acr run -r <registry> -f task.yaml <that directory>`. The first step pulls the image onto the task host, and Trivy reads it from there. On Windows, the az log printer can fail on Trivy's table characters while the run itself succeeds. Fetch the raw log from the run's `listLogSasUrl` instead.
 
-The worker build runs `apt-get upgrade`, so a rebuild picks up Debian fixes that are not yet in the pinned base. The scan of the `033ba4d` worker found HIGH or CRITICAL findings that no image change here can fix:
+The worker build runs `apt-get upgrade`, so a rebuild picks up Debian fixes that are not yet in the pinned base. Three other trees in the image come from someone else's release: the Azure CLI's private Python (`/opt/az`), the base image's npm, and the Squad release bundle. When one of them carries a package whose fix is released but not yet shipped by that upstream, the image raises the package to a hash-pinned floor at build time (issue #189):
 
-- Debian packages with no fixed version yet.
-- Python packages bundled inside the Azure CLI, fixed only by a newer CLI release.
-- `tar` bundled with the base image's npm.
-- `cross-spawn` inside the checksum-pinned Squad release bundle, an upstream dependency whose finding applies to Windows only.
+- Python floors live in `worker/build/az-python-overlay.txt`: exact pins with the sha256 of every wheel pip may pick, installed with `--require-hashes --no-deps --only-binary :all:` and followed by `pip check`.
+- npm packages are swapped by `worker/build/npm-package-overlay.sh`, which verifies the tarball's sha512 before extracting it and fails the build if any dependent's range, or the new package's own dependencies, would be unmet. The Squad bundle is put back root-owned and read-only afterwards.
+- A package already at or above its floor is left alone, so an upstream release that ships the fix turns the step into a no-op, never a downgrade. Drop a floor once its upstream ships the fix.
 
-Track these upstream rather than patching the image by hand.
+The image also leaves out tooling the worker never uses. `openssh-client` is not installed, because every clone is HTTPS. `gnupg` is purged once the gh keyring and the Azure CLI are installed, together with everything only it pulled in (`dirmngr`, `gpg-agent`, `libsqlite3-0`, `libreadline8`, ...). apt keeps `gpgv` for its signature checks. The Azure CLI's Python has no `_sqlite3` or `readline` module either before or after the purge, so the CLI loses nothing.
+
+Trivy 0.77.0, HIGH and CRITICAL only:
+
+| Worker image | Findings | CRITICAL | With a fixed version |
+|---|---|---|---|
+| Before #189 (`sha256:4a14c3ca…`) | 151 | 4 | 27 |
+| With #189 | 130 | 1 | 19 |
+
+Fixed by the overlays: `cross-spawn` 7.0.6 → 7.1.2 (CRITICAL, Windows-only), npm's `tar` 7.5.22 → 7.5.24, `cryptography` 48.0.1 → 50.0.2, `urllib3` 2.7.0 → 2.8.0, `semver` 3.0.4 → 3.1.3 and `oauthlib` 3.2.2 → 4.0.1. Removed with the unused tooling: the `openssh-client` and `libsqlite3-0` CRITICALs and the HIGH findings of the purged packages.
+
+What remains cannot be fixed in this image; track it upstream rather than patching by hand:
+
+- **Debian packages with no fixed version yet**, including the one CRITICAL (`zlib1g`, CVE-2023-45853) and findings in krb5, curl, expat, git, util-linux, perl and ncurses.
+- **18 findings in npm's bundled `tar`**, fixed only in `tar` 8. Every npm release up to 12.2.3 requires `tar` ^7, so the overlay stops at 7.5.24, the newest 7.x.
+- **`setuptools` 70.3.0 (CVE-2025-47273).** It is not an installed package: it is the version pip 26.3 records for the `pkg_resources` module it vendors inside the Azure CLI (`pip/_vendor/vendor.txt`), and pip upstream still pins it. The CVE is in setuptools' `package_index` module, which pip does not vendor.
 
 ## Squad install supply chain (issue #148)
 

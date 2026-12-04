@@ -20,6 +20,14 @@ if [[ -z "$want_squad" || -z "$want_hub" || -z "$want_copilot" ]]; then
   echo "FAIL: could not read the Squad, squad-hub and Copilot pins from worker/Dockerfile"
   exit 1
 fi
+# Issue #189: the scanner-fix floors, read from where the build takes them.
+mapfile -t az_floors < <(sed -n 's/^\([A-Za-z0-9._-]\{1,\}==[^ \\]\{1,\}\).*/\1/p' "$repo_root/worker/build/az-python-overlay.txt")
+# One "<dir>|<name>|<version>" per overlay (<dir> may hold "$(npm root -g)").
+mapfile -t npm_floors < <(sed -n 's/.*npm-package-overlay\.sh "\([^"]*\)" \([^ ]*\) \([^ ]*\) \\$/\1|\2|\3/p' "$dockerfile")
+if [[ "${#az_floors[@]}" -eq 0 || "${#npm_floors[@]}" -eq 0 ]]; then
+  echo "FAIL: could not read the overlay floors from worker/build/az-python-overlay.txt and worker/Dockerfile"
+  exit 1
+fi
 
 work="$(mktemp -d)"
 collector_pid=""
@@ -62,6 +70,63 @@ check "squad-hub is $want_hub with the oneshot and hooks verbs" \
 
 check "gh, az and git run" \
   as_root "set -e; gh --version; az version --output none; git --version"
+
+# Issue #189: the build raised scanner-flagged packages in three trees it does
+# not own to pinned floors. Each must still be at or above its floor, nothing
+# may be left broken, and the Squad bundle must be back to root-owned and
+# read-only after the swap.
+az_python_floors() {
+  docker run --rm -i --entrypoint /opt/az/bin/python3 "$image" - "${az_floors[@]}" <<'PY'
+import importlib.metadata as metadata
+import subprocess
+import sys
+from pip._vendor.packaging.version import Version
+
+low = []
+for pin in sys.argv[1:]:
+    name, floor = pin.split("==")
+    try:
+        have = metadata.version(name)
+    except metadata.PackageNotFoundError:
+        print(f"{name}: not installed (the Azure CLI no longer ships it)")
+        continue
+    print(f"{name} {have} (floor {floor})")
+    if Version(have) < Version(floor):
+        low.append(name)
+if low:
+    print("below the floor: " + ", ".join(low))
+check = subprocess.run([sys.executable, "-m", "pip", "check", "--disable-pip-version-check"])
+sys.exit(1 if low or check.returncode else 0)
+PY
+}
+check "the Azure CLI's Python packages are at or above the overlay floors and pip check passes" az_python_floors
+
+npm_package_floors() {
+  docker run --rm -i --entrypoint node "$image" - "$want_squad" "${npm_floors[@]}" <<'JS'
+const { execSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+const npmRoot = execSync("npm root -g").toString().trim();
+const semver = require(path.join(npmRoot, "npm/node_modules/semver"));
+const [squadVersion, ...overlays] = process.argv.slice(2);
+let bad = 0;
+for (const overlay of overlays) {
+  const [template, name, floor] = overlay.split("|");
+  const dir = template.replace("$(npm root -g)", npmRoot).replace("${SQUAD_VERSION}", squadVersion);
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  console.log(`${dir}: ${pkg.name} ${pkg.version} (floor ${floor})`);
+  if (pkg.name !== name || !semver.gte(pkg.version, floor)) bad = 1;
+}
+process.exit(bad);
+JS
+}
+check "the overlaid npm packages are at or above their floors" npm_package_floors
+
+check "npm and Squad still run after the overlay, and the Squad bundle is root-owned and read-only again" \
+  as_squad "set -euo pipefail; npm --version; squad --version; d=/opt/squad-$want_squad; [ -z \"\$(find \"\$d\" ! -user root -print -quit)\" ]; [ -z \"\$(find \"\$d\" ! -type l -perm /222 -print -quit)\" ]"
+
+check "gpg, ssh and the build-time helpers are gone; apt keeps gpgv" \
+  as_root "set -euo pipefail; for c in gpg ssh; do if command -v \"\$c\"; then echo \"\$c is still installed\" >&2; exit 1; fi; done; command -v gpgv; [ ! -e /tmp/squad-build ]"
 
 check "runtime users exist and the entrypoint runs as root before its own drop" \
   as_root "set -euo pipefail; id squad; id squad-identity; if id -nG squad-identity | tr ' ' '\n' | grep -qx squad; then echo 'squad-identity is in group squad' >&2; exit 1; fi; [ \"\$(id -u)\" = 0 ]; [ -x /usr/local/bin/squad-on-aca ]"

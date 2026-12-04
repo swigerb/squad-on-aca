@@ -173,17 +173,26 @@ check "L4: a readable-but-not-yet-populated environ settles to 'yes' within the 
   test "$race_settled" = "yes"
 
 # The bound is real, and the loop can never manufacture a "yes": a file that
-# NEVER gains the sentinel must still classify as "no", and must do so
-# quickly (30 x 0.01s = 0.3s worst case, well under this 5s ceiling).
+# NEVER gains the sentinel must still classify as "no", after exactly
+# SQUAD_PROC_ISO_SETTLE_ATTEMPTS re-polls whose total sleep budget stays under
+# a 5s ceiling (30 x 0.01s = 0.3s). The re-polls are COUNTED through a `sleep`
+# shim rather than timed with a wall clock: wall time also measures how fast
+# the host forks, and on Git Bash for Windows every re-poll's subshells alone
+# cost ~0.2s, so a timed bound failed there without any change in the loop.
 never_file="$WORK/never-environ"
 printf 'PATH=/usr/bin\0' > "$never_file"
-never_start="$(date +%s)"
-never_settled="$(bash -c "source '$PROBE'; squad_proc_iso_classify_environ_readable_settled '$never_file' SQUAD_PROC_ISO_SENTINEL")"
-never_elapsed=$(( $(date +%s) - never_start ))
+never_sleeps="$WORK/never-sleeps"
+: > "$never_sleeps"
+never_settled="$(bash -c "source '$PROBE'; sleep() { printf x >> '$never_sleeps'; }; squad_proc_iso_classify_environ_readable_settled '$never_file' SQUAD_PROC_ISO_SENTINEL")"
+never_polls="$(wc -c < "$never_sleeps" | tr -d ' ')"
+read -r settle_attempts settle_interval < <(bash -c "source '$PROBE'; printf '%s %s\n' \"\$SQUAD_PROC_ISO_SETTLE_ATTEMPTS\" \"\$SQUAD_PROC_ISO_SETTLE_INTERVAL\"")
+settle_budget_ok="$(awk -v a="$settle_attempts" -v i="$settle_interval" 'BEGIN { print ((a * i) < 5) ? "yes" : "no" }')"
 check "L4: an environ that never gains the sentinel still classifies as 'no' (got '$never_settled')" \
   test "$never_settled" = "no"
-check "L4: the settle loop is bounded -- the never-populated case returned in ${never_elapsed}s, under the 5s ceiling" \
-  test "$never_elapsed" -lt 5
+check "L4: the settle loop is bounded -- the never-populated case re-polled ${never_polls} times, exactly SQUAD_PROC_ISO_SETTLE_ATTEMPTS (${settle_attempts})" \
+  test "$never_polls" = "$settle_attempts"
+check "L4: the worst-case settle sleep budget (${settle_attempts} x ${settle_interval}s) stays under the 5s ceiling" \
+  test "$settle_budget_ok" = "yes"
 
 # The real, end-to-end mechanism: a genuine child process, same uid, on
 # whatever this host's actual /proc restriction is. This is what
