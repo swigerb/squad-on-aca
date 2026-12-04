@@ -1,0 +1,56 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/swigerb/squad-on-aca/blob/main/docs/vex/squad-images.openvex.json",
+  "author": "swigerb/squad-on-aca maintainers",
+  "timestamp": "2026-12-04T00:00:00Z",
+  "version": 1,
+  "tooling": "Hand-written. Verified with trivy image --vex (Trivy 0.77.0); see docs/security.md.",
+  "statements": [
+    {
+      "vulnerability": { "name": "CVE-2023-45853" },
+      "products": [
+        { "@id": "pkg:oci/squad-worker", "subcomponents": [ { "@id": "pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1" } ] },
+        { "@id": "pkg:oci/squad-worker-python", "subcomponents": [ { "@id": "pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1" } ] }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The overflow is in MiniZip (contrib/minizip, zipOpenNewFileInZip4_64). Debian ships MiniZip as the separate libminizip1 package, which these images do not install; zlib1g contains no MiniZip code."
+    },
+    {
+      "vulnerability": { "name": "CVE-2025-69720" },
+      "products": [
+        {
+          "@id": "pkg:oci/squad-worker",
+          "subcomponents": [ { "@id": "pkg:deb/debian/libtinfo6@6.4-4" }, { "@id": "pkg:deb/debian/ncurses-base@6.4-4" } ]
+        },
+        {
+          "@id": "pkg:oci/squad-worker-python",
+          "subcomponents": [ { "@id": "pkg:deb/debian/libtinfo6@6.4-4" }, { "@id": "pkg:deb/debian/ncurses-base@6.4-4" }, { "@id": "pkg:deb/debian/libncursesw6@6.4-4" } ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the infocmp program (progs/infocmp.c), which is shipped only by ncurses-bin. These packages are the shared libraries and the terminfo data."
+    },
+    {
+      "vulnerability": { "name": "CVE-2025-69720" },
+      "products": [
+        { "@id": "pkg:oci/squad-worker", "subcomponents": [ { "@id": "pkg:deb/debian/ncurses-bin@6.4-4" } ] },
+        { "@id": "pkg:oci/squad-worker-python", "subcomponents": [ { "@id": "pkg:deb/debian/ncurses-bin@6.4-4" } ] }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The worker never runs infocmp. ncurses-bin is an Essential package and cannot be removed. An agent that runs infocmp on crafted input already has command execution as the same user, so exploiting it gains nothing."
+    },
+    {
+      "vulnerability": { "name": "CVE-2025-47273" },
+      "products": [
+        { "@id": "pkg:oci/squad-worker", "subcomponents": [ { "@id": "pkg:pypi/setuptools@70.3.0" } ] },
+        { "@id": "pkg:oci/squad-worker-python", "subcomponents": [ { "@id": "pkg:pypi/setuptools@70.3.0" } ] }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "setuptools is not installed. 70.3.0 is the version pip records in pip/_vendor/vendor.txt for the pkg_resources module it vendors. The path traversal is in setuptools.package_index (PackageIndex._download_url), which pip does not vendor."
+    }
+  ]
+}
