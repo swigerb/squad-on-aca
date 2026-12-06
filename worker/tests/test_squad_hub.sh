@@ -396,7 +396,6 @@ assert_contains "$NEWPROJ_BLOCK" "commit_and_push_if_needed"  "new-project mode 
 # refuses at run time on a machine nobody can reach.
 DOCKERFILE="$(cat "${WORKER_DIR}/Dockerfile")"
 assert_contains "$DOCKERFILE" "worker/lib/squad-hub.sh" "the supervision library is copied into the image"
-assert_contains "$DOCKERFILE" "squad-hub@"              "squad-hub is installed, at a pinned version"
 
 # ---------------------------------------------------------------------------
 # THE INTEGRATION IS OPTIONAL, AND MUST STAY OPTIONAL
@@ -416,20 +415,29 @@ assert_contains "$DOCKERFILE" "squad-hub@"              "squad-hub is installed,
 assert_contains "$DOCKERFILE" 'SQUAD_HUB_SPEC" = "none"' \
   "the image can be built with NO squad-hub at all (SQUAD_HUB_SPEC=none)"
 
-# The install must not sit in an unconditional `npm install -g` line, or
-# `none` would install a package literally named "none" and the opt-out would
-# be a confusing failure instead of an opt-out. The only `npm install -g` that
-# names it must be the bare conditional `npm install -g "$SQUAD_HUB_SPEC"`.
-HUB_NPM_LINES="$(grep 'npm install -g' "${WORKER_DIR}/Dockerfile" | grep 'SQUAD_HUB_SPEC' | sed 's/^[[:space:]]*//')"
-assert_eq 'npm install -g "$SQUAD_HUB_SPEC" \' "$HUB_NPM_LINES" \
-  "squad-hub is installed conditionally, not welded into an unconditional install line"
-
-# The default still installs it: opting out should be a choice, not the price
-# of admission for everyone.
-assert_contains "$DOCKERFILE" "ARG SQUAD_HUB_SPEC=squad-hub@" \
-  "the squad-hub install defaults to a pinned npm version, not a git ref"
-assert_not_contains "$DOCKERFILE" "ARG SQUAD_HUB_SPEC=github:" \
-  "the DEFAULT install is never a git ref -- that is for an explicit override only"
+# Exercise the install branch from the Dockerfile without fetching anything.
+# Stubs record routing; the built-image smoke test exercises the real default.
+hub_install_block="$(sed -n '/&& if \[ "\$SQUAD_HUB_SPEC" = "none"/,/^[[:space:]]*fi \\/p' "${WORKER_DIR}/Dockerfile" |
+  sed -e '1s/^[[:space:]]*&& //' -e '/^[[:space:]]*#/d' -e '$s/ \\$//')"
+test_hub_install() (
+  export SQUAD_HUB_SPEC="$1"
+  npm() { echo "npm $*"; }
+  bash() { echo "bash $*"; }
+  squad-hub() { printf 'squad-hub oneshot\nsquad-hub hooks\n'; }
+  eval "$hub_install_block"
+)
+hub_default="$(sed -n 's/^ARG SQUAD_HUB_SPEC=//p' "${WORKER_DIR}/Dockerfile")"
+assert_eq "bash /tmp/squad-build/install-hub-source.sh ${hub_default#*#}" "$(test_hub_install "$hub_default")" \
+  "the default installs the pinned upstream commit, not an npm version"
+assert_eq "npm install -g squad-hub@0.4.1" "$(test_hub_install squad-hub@0.4.1)" \
+  "an explicit npm version still uses the package installer"
+hub_opt_out="$(test_hub_install none)"
+assert_contains "$hub_opt_out" "squad-hub not installed" "none records the opt-out"
+assert_not_contains "$hub_opt_out" "bash /tmp/" "none does not fetch Hub source"
+assert_not_contains "$hub_opt_out" "npm install" "none does not install a package"
+bad_ref_rc=0
+bash "$WORKER_DIR/build/install-hub-source.sh" main >/dev/null 2>&1 || bad_ref_rc=$?
+assert_eq 64 "$bad_ref_rc" "the upstream installer refuses a floating ref before fetching"
 
 # A pinned version that lacks `oneshot` builds, deploys, and then fails at the
 # agent with "Supervised session failed (exit 2)" -- the CLI prints its usage

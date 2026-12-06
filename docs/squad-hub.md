@@ -78,7 +78,7 @@ The worker also reads the token's `exp` claim at session start (the token is nev
 
 ## PR reporting
 
-After the worker opens a pull request, it tries to report `{url, number, title}` to the hub for that session. This uses `squad-hub report-pr`, available in v0.7.0. New worker images default to the exact `squad-hub@0.7.3` pin. Custom builds can still use older versions, so the worker feature-detects the verb with `squad-hub --help`: if `report-pr` is absent, it logs one line and skips reporting.
+After the worker opens a pull request, it tries to report `{url, number, title}` to the hub for that session. This uses `squad-hub report-pr`, available in v0.7.0. New worker images pack and install [the v0.7.4 source commit](https://github.com/swigerb/squad-hub/commit/73a02a7f3267b2802133f496b38083e8834a00ff) without contacting an npm registry for Hub. Custom builds can still use older versions, so the worker feature-detects the verb with `squad-hub --help`: if `report-pr` is absent, it logs one line and skips reporting.
 
 Changing this source pin does not upgrade existing containers. Build a new
 worker image from the pin and deploy it. For pre-release acceptance of an
@@ -125,5 +125,5 @@ Supervision applies to ACA Jobs and to one-shot agent modes `prompt` and `new-pr
 | `worker/entrypoint.sh` | PR creation and the best-effort `squad_hub_report_pr_if_any` call after `gh pr create` succeeds. |
 | `worker/lib/agent-policy.js` | `hub-argv-json`: same policy, minus `--allow-all-tools`. |
 | `worker/tests/test_squad_hub.sh` | Hub behavior tests. |
-| `worker/Dockerfile` | `SQUAD_HUB_SPEC`: pinned npm package by default, `none`, or a git ref. |
+| `worker/Dockerfile` | `SQUAD_HUB_SPEC`: full upstream commit by default; `none` skips Hub, and explicit npm version overrides still work. |
 | `scripts/deploy.ps1` | `-SquadHubUrl`, `-SquadHubToken`, `-SquadHubApproval`, credential preflight, and device-prefix check. |

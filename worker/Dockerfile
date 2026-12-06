@@ -21,9 +21,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # attaches to a hub is the normal case, and it must keep building and running
 # when squad-hub is unavailable, unpublished, or simply unwanted. So:
 #
-#   SQUAD_HUB_SPEC=squad-hub@0.7.3  (default) install the pinned npm version
+#   SQUAD_HUB_SPEC=github:swigerb/squad-hub#<sha>  (default) pack the pinned Hub source
+#   SQUAD_HUB_SPEC=squad-hub@<version>        install an explicit npm version
 #   SQUAD_HUB_SPEC=none                       do not install it at all
-#   SQUAD_HUB_SPEC=github:owner/repo#<sha>    install from an immutable git ref
 #
 # The default installs it because it costs one small dependency and means an
 # operator can turn supervision on with two environment variables instead of a
@@ -31,30 +31,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # builds a worker with no squad-hub in it, which behaves exactly as this image
 # did before the integration existed.
 #
-# The git-ref form exists so integration work is not blocked on a publish --
-# the hub and this worker change together, and requiring a trip through
-# registry.npmjs.org to test a two-file change turns a ten-minute loop into a
-# release. It is not a hole to smuggle a package through: whoever passes a
-# build arg already controls the Dockerfile. Anything other than the default
-# should be a SHA, never a branch, or the image is not reproducible.
-#
-# 0.4.1 WAS THE FLOOR, NOT THE PREFERENCE. It is where `hooks` arrived, which is
-# what lets `watch` and `loop` be supervised at all -- those modes own their own
-# loop and spawn Copilot themselves, so there is no single session to hand over.
-# Everything below 0.4.0 is also deprecated on npm for security fixes, and 0.4.0
-# itself crashes the daemon on its first heartbeat once hooks are installed.
-# That floor still holds for 0.5.0 -- it is a strict superset of 0.4.1's
-# `hooks`/`oneshot` surface, so nothing below changes on its account. 0.5.0 is
-# now the DEFAULT, not merely an allowed upgrade, because of what squad-hub's
-# web UI needed to keep up with worker-side changes already shipped here
-# (issue #114's tracked list): approval buttons no longer render blank from an
-# older device (#139), a watched session can be steered mid-run (#142), a
-# queued steer is reported back as queued rather than silently dropped
-# (#146/#147), and the command a card is asking to approve is shown on the
-# card itself (#144). None of that is a worker-side behaviour change -- it is
-# the hub becoming usable for the two modes (`watch`/`loop`) that this image
-# can only ever supervise, never hand a single session to.
-ARG SQUAD_HUB_SPEC=squad-hub@0.7.3
+# v0.7.4 has a GitHub release but no package in the worker's feed (#198).
+# Pin the peeled commit, not the tag. This release needs no compilation or
+# runtime dependencies; npm packs and installs its declared files offline.
+ARG SQUAD_HUB_SPEC=github:swigerb/squad-hub#73a02a7f3267b2802133f496b38083e8834a00ff
 
 # Squad itself (issues #148, #163). Installed from the official upstream GitHub
 # release, NOT from npm: the release is not available through the Microsoft npm
@@ -118,6 +98,7 @@ ARG COPILOT_SHA256=27a269d41bd5436a1cca1f8763cedc957c52e5cf185999374a9f679114a0f
 # (worker/entrypoint.sh) -- so openssh-client is not installed, and the purge
 # names it too in case the base image ever ships it. Each removed package
 # carried CRITICAL or HIGH scanner findings with no Debian fix.
+COPY worker/build/install-hub-source.sh /tmp/squad-build/install-hub-source.sh
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates curl git gnupg \
@@ -138,7 +119,10 @@ RUN apt-get update \
     && if [ "$SQUAD_HUB_SPEC" = "none" ] || [ -z "$SQUAD_HUB_SPEC" ]; then \
          echo "squad-hub not installed (SQUAD_HUB_SPEC=none). Hub supervision will be unavailable in this image; every other mode is unaffected."; \
        else \
-         npm install -g "$SQUAD_HUB_SPEC" \
+         case "$SQUAD_HUB_SPEC" in \
+           github:swigerb/squad-hub\#*) bash /tmp/squad-build/install-hub-source.sh "${SQUAD_HUB_SPEC#*#}" ;; \
+           *) npm install -g "$SQUAD_HUB_SPEC" ;; \
+         esac \
          # Assert the installed squad-hub actually HAS the verb this image
          # depends on.
          #
