@@ -661,13 +661,8 @@ fi
 assert_contains "$DOCKERFILE" "squad-hub hooks" \
   "the build asserts the installed squad-hub actually has the 'hooks' verb"
 
-# The pin is a floor: hooks arrived in 0.4.1, and 0.4.0 crashes the daemon on
-# its first heartbeat once hooks are installed.
-PINNED="$(printf '%s\n' "$DOCKERFILE" | grep -o 'squad-hub@[0-9][0-9.]*' | head -1)"
-PINNED_VER="${PINNED#squad-hub@}"
-lowest="$(printf '%s\n0.4.1\n' "$PINNED_VER" | sort -V | head -1)"
-assert_eq "0.4.1" "$lowest" \
-  "the pinned squad-hub (${PINNED_VER}) is at least 0.4.1, where 'hooks' arrived"
+# image-smoke.sh verifies the installed version and exercises hooks. A source
+# commit has no semver to compare against the 0.4.1 hooks floor here.
 
 # Ambient supervision must FAIL LOUDLY, never downgrade. A mode told to
 # supervise that quietly did not is the whole defect.
