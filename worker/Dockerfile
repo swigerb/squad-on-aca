@@ -92,13 +92,10 @@ ARG SQUAD_SHA256=fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806
 # the value published in the release's SHA256SUMS.txt for
 # copilot-linux-x64.tar.gz; a mismatch fails the build. The pin is independent
 # of Squad/squad-hub and is re-verified against `copilot help permissions` and
-# `copilot --help` whenever it changes: for 1.0.119 against 1.0.116, the only
-# differences were wording for --disable-mcp-server matching and for session
-# approvals surviving resume, neither of which this worker uses; deny still
-# wins over every allow including --allow-all-tools, and --sync-session,
-# --no-ask-user and --no-auto-update are unchanged.
-ARG COPILOT_VERSION=1.0.119
-ARG COPILOT_SHA256=196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745fce
+# `copilot --help` whenever it changes. The permissions reference is identical
+# in 1.0.119 and 1.0.121; the new optional switches aren't used by the worker.
+ARG COPILOT_VERSION=1.0.121
+ARG COPILOT_SHA256=27a269d41bd5436a1cca1f8763cedc957c52e5cf185999374a9f679114a0f267
 
 # OS SECURITY UPDATES AND THE CLIs (issue #159). The base digest is pinned, but
 # Debian ships security fixes faster than the official node image is rebuilt:

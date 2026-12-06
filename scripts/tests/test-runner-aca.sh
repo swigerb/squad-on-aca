@@ -72,7 +72,7 @@ SH
 cat >"$tmp/bin/codex" <<'SH'
 #!/usr/bin/env bash
 set -eu
-[[ $* == 'exec --full-auto --ephemeral -' && -z ${GH_TOKEN:-} && -z ${CODEX_AUTH_JSON_B64:-} ]]
+[[ $* == '--ask-for-approval never exec --sandbox workspace-write --ephemeral -' && -z ${GH_TOKEN:-} && -z ${CODEX_AUTH_JSON_B64:-} ]]
 if [[ ${CODEX_FALLBACK_PROVIDER:-openai} == openai ]]; then
   [[ $(stat -c %a "$CODEX_HOME/auth.json") == 600 ]]
 else
