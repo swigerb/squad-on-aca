@@ -1,4 +1,6 @@
 param location string = resourceGroup().location
+@allowed(['codex', 'claude'])
+param runner string = 'codex'
 
 var suffix = uniqueString(resourceGroup().id)
 var roles = {
@@ -10,12 +12,12 @@ var roles = {
 var modes = ['ralph', 'session']
 
 module environment 'environment.bicep' = {
-  name: 'codex-environment'
-  params: { location: location }
+  name: '${runner}-environment'
+  params: { location: location, runner: runner }
 }
 
 resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
-  name: 'acrcodex${suffix}'
+  name: 'acr${runner}${suffix}'
   location: location
   sku: { name: 'Basic' }
   properties: {
@@ -26,7 +28,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: 'stcodex${suffix}'
+  name: 'st${runner}${suffix}'
   location: location
   kind: 'StorageV2'
   sku: { name: 'Standard_LRS' }
@@ -43,7 +45,7 @@ resource queues 'Microsoft.Storage/storageAccounts/queueServices@2023-05-01' exi
 }
 resource work 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-01' = {
   parent: queues
-  name: 'squad-sessions'
+  name: runner == 'codex' ? 'squad-sessions' : 'squad-sessions-claude'
   properties: {}
 }
 resource poison 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-01' = {
@@ -53,7 +55,7 @@ resource poison 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-
 }
 
 resource identities 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = [for mode in modes: {
-  name: 'id-squad-${mode}-codex'
+  name: 'id-squad-${mode}-${runner}'
   location: location
 }]
 resource pull 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (mode, i) in modes: {

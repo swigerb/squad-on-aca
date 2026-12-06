@@ -2,6 +2,8 @@
 !docker/
 !docker/Dockerfile.codex
 !docker/entrypoint.sh
-!docker/codex-dispatch.sh
+!docker/install-runner-tools.sh
+!docker/queue-dispatch.sh
 !scripts/
 !scripts/run-codex-worker.sh
+!scripts/run-session-worker.sh

@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 dir=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/run-codex-worker.sh
+source "$dir/provider.sh"
 api="repos/${GH_REPO:?}"
 queue=(--account-name "${STORAGE_ACCOUNT:?}" --auth-mode login --only-show-errors)
 work=${QUEUE_NAME:?}
@@ -20,15 +22,17 @@ enqueue() {
 
 poll() {
   local issues prs comments number eyes branch pr comment
-  issues=$(gh api --paginate "$api/issues?state=open&labels=squad&per_page=100" \
-    --jq '.[] | select(.pull_request == null and (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")) | [.number,.reactions.eyes] | @tsv')
+  issues=$(gh api --paginate "$api/issues?state=open&labels=$issue_label&per_page=100" |
+    jq -r --arg other "$other_label" '.[] | select(.pull_request == null and (.author_association | IN("OWNER","MEMBER","COLLABORATOR")))
+      | select(all(.labels[]; (.name|ascii_downcase) != $other and (.name|ascii_downcase) != "squad-aca"))
+      | [.number,.reactions.eyes] | @tsv')
   while read -r number eyes; do
     [[ -n $number ]] || continue
     enqueue "issues/$number" "$eyes" "{\"issue\":$number}"
   done <<<"$issues"
   prs=$(gh api --paginate "$api/pulls?state=open&per_page=100" |
-    jq -r --arg repo "$GH_REPO" '.[] | select((.head.repo.full_name // "" | ascii_downcase) == ($repo|ascii_downcase))
-      | select(.head.ref | test("^squad/issue-[1-9][0-9]*$")) | [.number,.head.ref] | @tsv')
+    jq -r --arg repo "$GH_REPO" --arg prefix "$branch_prefix" '.[] | select((.head.repo.full_name // "" | ascii_downcase) == ($repo|ascii_downcase))
+      | select(.head.ref | test("^" + $prefix + "[1-9][0-9]*$")) | [.number,.head.ref] | @tsv')
   while read -r pr branch; do
     [[ -n $pr ]] || continue
     comments=$(gh api --paginate "$api/pulls/$pr/comments?per_page=100" |
@@ -53,7 +57,7 @@ consume() {
     az storage message put "${queue[@]}" -q "${work}-poison" --content "$payload" -o none
     echo "Quarantined message $id after three deliveries" >&2
   else
-    printf '%s\n' "$payload" | "$dir/run-codex-worker.sh"
+    printf '%s\n' "$payload" | "$dir/provider.sh"
   fi
   # Do not call this on agent, push, PR, or poison-write failure.
   az storage message delete "${queue[@]}" -q "$work" --id "$id" --pop-receipt "$receipt" -o none

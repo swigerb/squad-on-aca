@@ -1,0 +1,9 @@
+**
+!docker/
+!docker/Dockerfile.claude
+!docker/entrypoint.sh
+!docker/install-runner-tools.sh
+!docker/queue-dispatch.sh
+!scripts/
+!scripts/run-claude-worker.sh
+!scripts/run-session-worker.sh

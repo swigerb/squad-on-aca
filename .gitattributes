@@ -9,9 +9,12 @@
 # Worker tests run under bash; keep shell/test inputs LF-normalized on Windows.
 worker/**/*.sh text eol=lf
 docker/*.sh text eol=lf
-docker/Dockerfile.codex text eol=lf
+docker/Dockerfile.* text eol=lf
 scripts/*codex*.sh text eol=lf
-scripts/tests/*codex*.sh text eol=lf
+scripts/*claude*.sh text eol=lf
+scripts/deploy-runner-aca.sh text eol=lf
+scripts/run-session-worker.sh text eol=lf
+scripts/tests/test-runner-aca.sh text eol=lf
 # Extensionless worker files that Linux runs or builds from (squad-agent has a bash shebang):
 # without this, git archive / a checkout with core.autocrlf=true hands out CRLF.
 worker/squad-agent text eol=lf

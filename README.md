@@ -18,7 +18,6 @@ A 3-minute tour: `squad-aca doctor`, a session dispatched to its own ACA job, th
 | --- | --- |
 | One Squad team per remote session | Manual ACA job execution (`caj-squad-aca-session`) |
 | Ralph scheduler | Scheduled ACA job (`caj-squad-aca-ralph`) polls every 5 minutes and starts ACA session jobs |
-| OpenAI Codex runner (opt-in) | A separate [Codex deployment](docs/codex-aca-setup.md) pairs a 15-minute Ralph poller with zero to three queue-triggered sessions. Each uses the .NET 10 SDK and publishes to an isolated PR branch. |
 | Pod/container mode | `SQUAD_DEPLOYMENT_MODE=squad-per-pod` and `SQUAD_POD_ID=<session>` by default |
 | GitHub session history sync | Copilot CLI runs with `--sync-session=on` by default (read-only; `ENABLE_GITHUB_REMOTE=false` sends `--sync-session=off`; the variable keeps its old name for compatibility). Copilot CLI 1.0.103 removed the `--remote` startup flag and 1.0.116 has no startup flag, environment variable or settings key that enables incoming `/remote` control, so a headless session cannot accept it ([#171](https://github.com/swigerb/squad-on-aca/issues/171)) |
 | GitHub-backed code | Each session clones `owner/repo`, works in an isolated workspace, and can push a branch/PR |
@@ -35,6 +34,8 @@ A 3-minute tour: `squad-aca doctor`, a session dispatched to its own ACA job, th
 | CI/CD | GitHub Actions workflow with Azure OIDC login |
 
 ## Quick start
+
+For the default GitHub Copilot deployment:
 
 ```powershell
 .\scripts\deploy.ps1 -SubscriptionId "<azure-subscription-id>" -DefaultRepository "<github-owner>/<repo>"
@@ -56,31 +57,13 @@ copilot --agent squad-aca
 
 The Squad team runs in ACA.
 
-## Run Codex jobs on ACA with Squad
+## Runner setup by provider
 
-Use this option when you want Squad to turn a GitHub issue into a pull request using OpenAI Codex CLI instead of Copilot CLI. It deploys two separate ACA jobs and leaves the Copilot deployment unchanged. Use only one dispatcher for a given issue so both runners don't pick it up.
-
-1. **Prepare the target repository.** For a new Squad, run `squad init --client codex`; for an existing Squad, run `squad upgrade --client codex`. Review and commit the generated project files. Follow the [personal account setup](docs/codex-aca-setup.md#prepare-the-personal-accounts) to configure your GitHub PAT, Codex device login and personal Azure subscription. Never commit your user `auth.json`.
-2. **Deploy from this repository.** With those credentials set in your shell, run:
-
-   ```bash
-   export RESOURCE_GROUP=rg-squad-codex LOCATION=centralus
-   bash scripts/deploy-codex-aca.sh
-   ```
-
-   Azure Container Registry builds the non-root worker image with Codex, Squad and the .NET 10 SDK. You don't need local Docker.
-3. **Run a session.** Apply the `squad` label to an open issue authored by the owner or a collaborator. Every 15 minutes, `caj-squad-ralph-codex` checks for work and sends issue IDs to Azure Storage Queue. KEDA starts up to three `caj-squad-session-codex` executions. Each worker uses `squad/issue-<number>` and opens a PR for review; it never merges. To request a revision, the repository owner can start an inline PR review comment with `/squad `.
-
-To try it without waiting for cron, start the **poller**, not an empty session worker:
-
-```bash
-az containerapp job start -g "$RESOURCE_GROUP" -n caj-squad-ralph-codex
-az containerapp job execution list -g "$RESOURCE_GROUP" -n caj-squad-session-codex -o table
-```
-
-An `eyes` reaction means the poller queued the work, not that the session succeeded. See the [Codex setup and operations guide](docs/codex-aca-setup.md#trigger-and-verify-a-session) to stream logs, inspect retries or verify the resulting PR.
+Choose the guide for your account: [Anthropic (Claude Code)](docs/runners.md#anthropic), [Microsoft (GitHub Copilot and Azure)](docs/runners.md#microsoft-including-azure), or [OpenAI (Codex)](docs/runners.md#openai).
 
 ## Assumptions and prerequisites
+
+These prerequisites are for the default GitHub Copilot deployment. The provider guides above list the accounts and tools for the other runners.
 
 - **Azure**: an Azure subscription and `az` CLI signed in (`az login`), with rights to create resource groups, ACR, Container Apps, managed identities, role assignments, Log Analytics, and optional Key Vault.
 - **GitHub**: `gh` CLI authenticated (`gh auth login`) and `gh auth setup-git` configured, plus a token valid for Copilot CLI headless auth. Use a separate `COPILOT_GITHUB_TOKEN` when your policy requires token separation.

@@ -1,0 +1,24 @@
+ARG DOTNET_CHANNEL=10.0
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_CHANNEL}-noble AS sdk
+FROM node:22-bookworm-slim
+ENV DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 AZURE_CORE_COLLECT_TELEMETRY=no GH_PROMPT_DISABLED=1 \
+    GIT_TERMINAL_PROMPT=0 DISABLE_UPDATES=1 DISABLE_TELEMETRY=1
+COPY docker/install-runner-tools.sh /tmp/install-runner-tools.sh
+RUN bash /tmp/install-runner-tools.sh && rm /tmp/install-runner-tools.sh
+COPY --from=sdk /usr/share/dotnet /usr/share/dotnet
+
+# Linux x64 digest from Anthropic's versioned release manifest.
+ARG CLAUDE_VERSION=2.1.332
+ARG CLAUDE_SHA256=a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026
+RUN set -eu; curl -fsSLo /usr/local/bin/claude \
+      "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude"; \
+    echo "$CLAUDE_SHA256  /usr/local/bin/claude" | sha256sum -c -; chmod 0555 /usr/local/bin/claude
+COPY docker/entrypoint.sh docker/queue-dispatch.sh scripts/run-session-worker.sh /opt/runner/
+COPY scripts/run-claude-worker.sh /opt/runner/provider.sh
+RUN chmod 0555 /opt/runner/*.sh
+USER 1000:1000
+ENV HOME=/home/squad
+WORKDIR /workspace
+RUN test "$(id -un)" = squad && test -w "$HOME" && dotnet --version && squad --version && claude --version
+ENTRYPOINT ["/opt/runner/entrypoint.sh"]
