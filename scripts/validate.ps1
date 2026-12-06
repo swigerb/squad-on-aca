@@ -6473,10 +6473,10 @@ if (-not (Test-Path $workerDockerfileLayout)) {
 } else {
     $dockerfileText = Get-Content -LiteralPath $workerDockerfileLayout -Raw
 
-    if ($dockerfileText -match '(?m)^ARG SQUAD_HUB_SPEC=squad-hub@0\.7\.3\r?$') {
-        Add-Pass "worker/Dockerfile's default SQUAD_HUB_SPEC is pinned to squad-hub@0.7.3"
+    if ($dockerfileText -match '(?m)^ARG SQUAD_HUB_SPEC=github:swigerb/squad-hub#73a02a7f3267b2802133f496b38083e8834a00ff\r?$') {
+        Add-Pass "worker/Dockerfile pins the upstream Squad Hub v0.7.4 release commit"
     } else {
-        Add-Fail "worker/Dockerfile's default SQUAD_HUB_SPEC is not pinned to squad-hub@0.7.3; it has drifted from the reviewed Hub release"
+        Add-Fail "worker/Dockerfile's default SQUAD_HUB_SPEC must match the reviewed upstream Squad Hub v0.7.4 commit"
     }
 
     if ($dockerfileText -match '@bradygaster/squad-cli@') {

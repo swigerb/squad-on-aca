@@ -580,7 +580,7 @@ squad_hub_run() {
 
 # Report the pull request this session opened, if this image knows how.
 #
-# The default image pins squad-hub@0.7.3. Custom builds can still use an older
+# The default image pins Squad Hub v0.7.4. Custom builds can still use an older
 # hub, so detect the new verb rather than assuming every image has it.
 #
 # Deliberately NOT squad_hub_enabled: that function `squad_hub_abort`s (exit 78)

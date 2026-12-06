@@ -65,8 +65,18 @@ check "Copilot CLI $want_copilot is the root-owned release binary and runs for t
 check "Copilot runs its root-owned build-time package and unpacks nothing into the squad user's HOME" \
   as_squad "set -euo pipefail; pkg=\"\$COPILOT_PKG_CACHE_HOME/pkg/linux-x64/$want_copilot\"; [ -f \"\$pkg/.extraction-complete\" ]; [ -z \"\$(find \"\$COPILOT_PKG_CACHE_HOME\" ! -user root -print -quit)\" ]; [ -z \"\$(find \"\$COPILOT_PKG_CACHE_HOME\" -perm /222 -print -quit)\" ]; cd ~; copilot --no-auto-update help permissions | grep -q 'Permissions:'; [ ! -e ~/.cache/copilot/pkg ]; [ ! -e ~/.copilot/pkg ]"
 
-check "squad-hub is $want_hub with the oneshot and hooks verbs" \
-  as_root "set -euo pipefail; [ \"\$(cat /etc/squad-hub-spec)\" = '$want_hub' ]; npm ls -g --depth=0 squad-hub | grep -F '$want_hub'; h=\$(squad-hub --help 2>&1 || true); grep -q 'squad-hub oneshot' <<<\"\$h\"; grep -q 'squad-hub hooks' <<<\"\$h\""
+check "squad-hub 0.7.4 runs hooks and reports oneshot capabilities offline as the worker user" \
+  docker run --rm --network none --user squad --entrypoint bash "$image" -euc '
+    set -o pipefail
+    [ "$(cat /etc/squad-hub-spec)" = "$1" ]
+    [ "$(squad-hub --version)" = 0.7.4 ]
+    export HOME="$(mktemp -d)"
+    export COPILOT_HOME="$HOME/.copilot"
+    squad-hub hooks install
+    squad-hub hooks status | grep -Fx "up to date"
+    squad-hub hooks remove
+    squad-hub oneshot --capabilities | node -e "const c=JSON.parse(require(\"fs\").readFileSync(0)); process.exit(c.protocolVersion === 1 && c.requiredModel === true ? 0 : 1)"
+  ' _ "$want_hub"
 
 check "gh, az and git run" \
   as_root "set -e; gh --version; az version --output none; git --version"

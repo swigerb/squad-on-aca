@@ -342,7 +342,7 @@ Check `worker/Dockerfile` pins:
 - base image `node:24-bookworm-slim` (Node 24 LTS), pinned by digest (`@sha256:f3690d9d…`, resolved from Docker Hub on 2026-12-02); the deployed worker `squad-worker:ecb203d` (`sha256:42b00e28…`) was built from it in ACR and smoke-tested live. Dependabot proposes newer digests; odd-numbered, non-LTS Node majors are declined;
 - Copilot CLI `1.0.121` from the SHA-256-pinned `github/copilot-cli` release binary (`copilot --no-auto-update --version`);
 - Squad `2.0.0` from the `github/squad` release bundle `squad-linux-x64.tar.gz` (SHA-256 `fc17a80671653c74d2acfb49e1e5d4139ffee14d16fb3698f3c0a48913d4806f`, verified with `sha256sum -c` at build time; `squad --version` and `/opt/squad/BUNDLE-INFO.json` report it);
-- squad-hub `squad-hub@0.7.3` (source default; see `SQUAD_HUB_SPEC` in Dockerfile). Existing deployments retain their installed version until the worker image is rebuilt and rolled out.
+- Squad Hub `0.7.4` (GitHub release commit pinned by `SQUAD_HUB_SPEC` in `worker/Dockerfile`). Existing deployments retain their installed version until the worker image is rebuilt and rolled out.
 
 The Aspire Dashboard image is pinned to `mcr.microsoft.com/aspire/dashboard:17.0.0`, identically in `scripts/deploy.ps1`, `aspire/Squad.Aca.AppHost/AppHost.cs` and `appsettings.json`. `validate.ps1` checks four things:
 
