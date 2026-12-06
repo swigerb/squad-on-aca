@@ -10,6 +10,8 @@ on:
   pull_request:
     paths:
       - 'worker/**'
+      - 'docker/**'
+      - 'infra/bicep/**'
       - 'scripts/**'
       - 'config/**'
       - 'aspire/**'
@@ -28,6 +30,8 @@ on:
     branches: [main]
     paths:
       - 'worker/**'
+      - 'docker/**'
+      - 'infra/bicep/**'
       - 'scripts/**'
       - 'config/**'
       - 'aspire/**'
@@ -44,6 +48,30 @@ on:
       - '.github/workflows/**'
 
 jobs:
+  codex-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate Codex jobs without cloud credentials
+        run: |
+          set -euo pipefail
+          for template in infra/bicep/*.bicep; do az bicep build --file "$template" --stdout >/dev/null; done
+          shellcheck docker/*.sh scripts/*codex*.sh scripts/tests/test-codex-aca.sh
+          bash scripts/tests/test-codex-aca.sh
+      - name: Build and smoke-test the Codex image as the job user
+        run: |
+          docker build -f docker/Dockerfile.codex -t squad-codex:ci .
+          docker run --rm --network none --entrypoint bash squad-codex:ci -ec '
+            test "$(id -u)" = 1000 && test "$(id -un)" = squad
+            gh --version && az version && squad --version && codex --version
+            test ! -e "$HOME/.codex/auth.json"
+            dotnet new console -o /workspace/smoke --no-restore
+            dotnet build /workspace/smoke -p:NuGetAudit=false
+          '
+
   worker-tests:
     runs-on: ubuntu-latest
     # Issue #92 sprint 1: baseline observed runs of this job were 00:03:48,

@@ -1,0 +1,15 @@
+using './jobs.bicep'
+
+param location = readEnvironmentVariable('LOCATION')
+param acrName = readEnvironmentVariable('CODEX_ACR')
+param storageAccount = readEnvironmentVariable('CODEX_STORAGE')
+param imageDigest = readEnvironmentVariable('CODEX_DIGEST')
+param repoOwner = readEnvironmentVariable('REPO_OWNER')
+param repoName = readEnvironmentVariable('REPO_NAME')
+param cronExpression = readEnvironmentVariable('CRON_EXPRESSION', '*/15 * * * *')
+param provider = readEnvironmentVariable('CODEX_FALLBACK_PROVIDER', 'openai')
+param ghToken = readEnvironmentVariable('GH_TOKEN')
+param codexAuthJsonB64 = readEnvironmentVariable('CODEX_AUTH_JSON_B64')
+param azureKey = readEnvironmentVariable('AZURE_OPENAI_API_KEY', '')
+param azureEndpoint = readEnvironmentVariable('AZURE_OPENAI_ENDPOINT', '')
+param azureDeployment = readEnvironmentVariable('AZURE_OPENAI_DEPLOYMENT', '')

@@ -1,0 +1,7 @@
+**
+!docker/
+!docker/Dockerfile.codex
+!docker/entrypoint.sh
+!docker/codex-dispatch.sh
+!scripts/
+!scripts/run-codex-worker.sh

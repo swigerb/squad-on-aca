@@ -15,6 +15,8 @@
 .squad
 aspire
 docs
+docker
+infra
 scripts
 templates
 worker/tests
