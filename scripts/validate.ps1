@@ -6536,8 +6536,8 @@ if (-not (Test-Path $workerDockerfileLayout)) {
     # verified with `sha256sum -c` before extraction, root-owned and read-only.
     # A changed pin must come with a fresh `copilot help permissions` re-read
     # (worker/lib/agent-policy.js), so this asserts the exact reviewed values.
-    $expectedCopilotVersion = '1.0.119'
-    $expectedCopilotSha256 = '196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745fce'
+    $expectedCopilotVersion = '1.0.121'
+    $expectedCopilotSha256 = '27a269d41bd5436a1cca1f8763cedc957c52e5cf185999374a9f679114a0f267'
     if ($dockerfileText -match "(?m)^ARG COPILOT_VERSION=$([regex]::Escape($expectedCopilotVersion))\s*$" -and
         $dockerfileText -match "(?m)^ARG COPILOT_SHA256=$expectedCopilotSha256\s*$") {
         Add-Pass "worker/Dockerfile pins Copilot CLI $expectedCopilotVersion and the copilot-linux-x64.tar.gz SHA-256 published for it (issue #169)"

@@ -44,7 +44,7 @@ EOF
 }
 run_model() {
   unset IDENTITY_HEADER IDENTITY_ENDPOINT MSI_ENDPOINT MSI_SECRET
-  timeout --kill-after=15s 45m codex exec --full-auto --ephemeral -
+  timeout --kill-after=15s 45m codex --ask-for-approval never exec --sandbox workspace-write --ephemeral -
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

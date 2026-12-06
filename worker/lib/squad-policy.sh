@@ -8,7 +8,7 @@
 #
 # WHY THE ENFORCEMENT IS HERE AND NOT IN COPILOT FLAGS
 # ----------------------------------------------------
-# The Copilot CLI (verified against the pinned Copilot CLI 1.0.119 via
+# The Copilot CLI (verified against the pinned Copilot CLI 1.0.121 via
 # `copilot help permissions`) has tool-granular and URL-granular permissions,
 # and a single CWD-vs-everything path switch. It has no `--deny-path`. Since
 # 1.0.116 a `write(path)` rule can scope Copilot's built-in file-edit tools to

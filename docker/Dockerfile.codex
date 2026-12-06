@@ -11,9 +11,9 @@ RUN bash /tmp/install-runner-tools.sh && rm /tmp/install-runner-tools.sh
 COPY --from=sdk /usr/share/dotnet /usr/share/dotnet
 
 # Use the upstream release npm artifacts offline; never upload a host .npmrc.
-ARG CODEX_VERSION=0.104.0
-ARG CODEX_SHA256=0e7e6da72856b1054b0a6d67e48feeb750c2bcd70a199c64f812eb93fefaaa22
-ARG CODEX_LINUX_SHA256=7908d28407aa62aead998d7929e935227e79a4425dca6680299de29baf81de0b
+ARG CODEX_VERSION=0.174.0
+ARG CODEX_SHA256=6ec6a949060e1557864dd698883a06b3ac1a000d656a775ece7b66569508c14f
+ARG CODEX_LINUX_SHA256=8e5c8e15326c377a93e4fc713120dfe3c3bb0f29582ec89d053ac8c36fb29052
 RUN set -eu; base="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}"; \
     curl -fsSLo /tmp/codex.tgz "$base/codex-npm-${CODEX_VERSION}.tgz"; \
     curl -fsSLo /tmp/native.tgz "$base/codex-npm-linux-x64-${CODEX_VERSION}.tgz"; \

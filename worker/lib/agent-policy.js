@@ -28,7 +28,7 @@
  * rather than a claim.
  *
  * WHAT THE COPILOT CLI ACTUALLY GIVES US (verified against Copilot CLI
- * 1.0.119, the version pinned in worker/Dockerfile, via `copilot help
+ * 1.0.121, the version pinned in worker/Dockerfile, via `copilot help
  * permissions`; 1.0.116 and 1.0.69-2 gave the same answers for everything
  * below)
  * ---------------------------------------------------------------------------
