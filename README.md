@@ -56,6 +56,30 @@ copilot --agent squad-aca
 
 The Squad team runs in ACA.
 
+## Run Codex jobs on ACA with Squad
+
+Use this option when you want Squad to turn a GitHub issue into a pull request using OpenAI Codex CLI instead of Copilot CLI. It deploys two separate ACA jobs and leaves the Copilot deployment unchanged. Use only one dispatcher for a given issue so both runners don't pick it up.
+
+1. **Prepare the target repository.** For a new Squad, run `squad init --client codex`; for an existing Squad, run `squad upgrade --client codex`. Review and commit the generated project files. Follow the [personal account setup](docs/codex-aca-setup.md#prepare-the-personal-accounts) to configure your GitHub PAT, Codex device login and personal Azure subscription. Never commit your user `auth.json`.
+2. **Deploy from this repository.** With those credentials set in your shell, run:
+
+   ```bash
+   export RESOURCE_GROUP=rg-squad-codex LOCATION=centralus
+   bash scripts/deploy-codex-aca.sh
+   ```
+
+   Azure Container Registry builds the non-root worker image with Codex, Squad and the .NET 10 SDK. You don't need local Docker.
+3. **Run a session.** Apply the `squad` label to an open issue authored by the owner or a collaborator. Every 15 minutes, `caj-squad-ralph-codex` checks for work and sends issue IDs to Azure Storage Queue. KEDA starts up to three `caj-squad-session-codex` executions. Each worker uses `squad/issue-<number>` and opens a PR for review; it never merges. To request a revision, the repository owner can start an inline PR review comment with `/squad `.
+
+To try it without waiting for cron, start the **poller**, not an empty session worker:
+
+```bash
+az containerapp job start -g "$RESOURCE_GROUP" -n caj-squad-ralph-codex
+az containerapp job execution list -g "$RESOURCE_GROUP" -n caj-squad-session-codex -o table
+```
+
+An `eyes` reaction means the poller queued the work, not that the session succeeded. See the [Codex setup and operations guide](docs/codex-aca-setup.md#trigger-and-verify-a-session) to stream logs, inspect retries or verify the resulting PR.
+
 ## Assumptions and prerequisites
 
 - **Azure**: an Azure subscription and `az` CLI signed in (`az login`), with rights to create resource groups, ACR, Container Apps, managed identities, role assignments, Log Analytics, and optional Key Vault.
