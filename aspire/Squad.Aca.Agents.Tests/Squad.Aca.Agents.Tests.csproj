@@ -19,7 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
     <!-- xunit.v3 4.0.3 resolves Microsoft.Testing.Platform 2.5.2, which nuget.org deprecates as Legacy; pin the maintained patch. -->
     <PackageReference Include="Microsoft.Testing.Platform" Version="2.5.3" />
     <PackageReference Include="Microsoft.Testing.Platform.MSBuild" Version="2.5.3" />
