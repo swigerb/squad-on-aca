@@ -42,7 +42,7 @@
       a floating range lets a routine restore change what a sample demonstrates
       with no diff to review.
     -->
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
